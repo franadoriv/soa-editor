@@ -81,10 +81,10 @@ typedef struct bItemUseDefinitionView {
     u8 unk15[0xF];
 } bItemUseDefinitionView;
 
-typedef struct Unk_80083D3C_State {
+typedef struct bActorPlacementState {
     u8 unk0[8];
     s16 unk8;
-} Unk_80083D3C_State;
+} bActorPlacementState;
 
 typedef char bPlacementPositionSizeCheck[sizeof(bPlacementPosition) == 0x10 ? 1 : -1];
 typedef char bPlacementActionViewSizeCheck[sizeof(bPlacementActionView) == 0x20 ? 1 : -1];

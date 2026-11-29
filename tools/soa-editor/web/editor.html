@@ -1,0 +1,19 @@
+<!doctype html>
+<!-- The Lua tab's text editor: Monaco in the web view src/monaco.rs places over a Lua document. -->
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  html, body, #editor { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: #222222; }
+  /* lines the running scene's script ran, and the line its main thread is on */
+  .soa-ran { background: rgba(170, 135, 30, 0.20); }
+  .soa-now { background: rgba(40, 150, 70, 0.42); }
+  .soa-now-glyph { background: #2f8f46; border-radius: 2px; margin-left: 4px; width: 6px !important; }
+</style>
+</head>
+<body>
+<div id="editor"></div>
+<script src="vs/loader.js"></script>
+<script src="editor.js"></script>
+</body>
+</html>

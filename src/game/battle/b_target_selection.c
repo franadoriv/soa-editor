@@ -3,10 +3,10 @@
 #include "game/battle/battle_action_helpers.h"
 #include "game/system/pad_button_repeat.h"
 #include "game/memory.h"
+#include "game/system/game_state.h"
 
 extern bTargetSelectionActionView lbl_80309174[];
 extern battleActorStats *lbl_80309DE4[];
-extern bTargetSelectionPartyView lbl_8030B7F4;
 extern bTargetSelectionItemView lbl_802C7C34[];
 extern bTargetSelectionResourceView *lbl_80347390;
 extern UnkTask *lbl_80347304, *lbl_80347308, *lbl_80347314, *lbl_80347318;
@@ -124,7 +124,7 @@ void bSelectPartyTargetTask(UnkTask *task)
         bEnemyTargetSlots[3] = -1;
         targetSlotCursor = bPartyTargetSlots;
         targetCount = 0;
-        partyState = &lbl_8030B7F4;
+        partyState = (bTargetSelectionPartyView *)(&gameState);
         for (partySlot = 0; partySlot <= 3; partySlot++) {
             if (partyState->partyMembers[partySlot] != -1) {
                 *targetSlotCursor = partySlot;

@@ -1,5 +1,6 @@
 #include "game/script/scpteve.h"
 #include "game/memory.h"
+#include "game/system/game_state.h"
 
 /* [V] The reference's interpolation uses separate single-precision multiply
  * and add instructions, including at 8020ACA8-8020ACC4. */
@@ -20,7 +21,7 @@ extern const char lbl_802D6530[], lbl_802D6550[], lbl_802D656C[];
 extern const char lbl_802D6590[], lbl_802D65B0[], lbl_802D65D8[];
 extern const char lbl_802D65F0[], lbl_802D6658[];
 extern u8 lbl_802F7538[], lbl_802F7848[];
-extern u8 lbl_8030CEA0[], lbl_8030B7F4[], lbl_80310A1C[];
+extern u8 lbl_8030CEA0[], lbl_80310A1C[];
 extern u8 lbl_80311970[], lbl_80311AC0[], lbl_80311A00[];
 extern u32 lbl_80310B3C[];
 extern u8 *lbl_80311A60[];
@@ -285,32 +286,32 @@ char *scptFormatProgressMessage(s32 index)
     s32 openedTreasureCount, i;
     switch (index) {
     case 0:
-        sprintf(firstNumber, scptProgressIntegerFormat, S16(lbl_8030B7F4, 0x344));
+        sprintf(firstNumber, scptProgressIntegerFormat, S16(((u8 *)&gameState), 0x344));
         sprintf(result, scptProgressMessageFormats[0], firstNumber); break;
     case 1:
-        sprintf(firstNumber, scptProgressIntegerFormat, S16(lbl_8030B7F4, 0x344));
+        sprintf(firstNumber, scptProgressIntegerFormat, S16(((u8 *)&gameState), 0x344));
         sprintf(result, scptProgressMessageFormats[1], firstNumber); break;
     case 10:
-        sprintf(firstNumber, scptProgressIntegerFormat, S16(lbl_8030B7F4, 0x344));
+        sprintf(firstNumber, scptProgressIntegerFormat, S16(((u8 *)&gameState), 0x344));
         sprintf(result, scptProgressMessageFormats[10], firstNumber); break;
     case 2:
-        sprintf(firstNumber, scptProgressIntegerFormat, U32(lbl_8030B7F4, 0x350));
+        sprintf(firstNumber, scptProgressIntegerFormat, U32(((u8 *)&gameState), 0x350));
         sprintf(result, scptProgressMessageFormats[2], firstNumber); break;
     case 3:
-        sprintf(firstNumber, scptProgressIntegerFormat, S16(lbl_8030B7F4, 0x346));
+        sprintf(firstNumber, scptProgressIntegerFormat, S16(((u8 *)&gameState), 0x346));
         sprintf(result, scptProgressMessageFormats[3], firstNumber); break;
     case 4:
-        sprintf(firstNumber, scptProgressIntegerFormat, S16(lbl_8030B7F4, 0x346));
+        sprintf(firstNumber, scptProgressIntegerFormat, S16(((u8 *)&gameState), 0x346));
         sprintf(result, scptProgressMessageFormats[4], firstNumber); break;
     case 5:
-        sprintf(firstNumber, scptProgressIntegerFormat, BYTE(lbl_8030B7F4, 0xC));
-        sprintf(secondNumber, scptProgressIntegerFormat, BYTE(lbl_8030B7F4, 0x68));
-        sprintf(thirdNumber, scptProgressIntegerFormat, BYTE(lbl_8030B7F4, 0xC4));
+        sprintf(firstNumber, scptProgressIntegerFormat, BYTE(((u8 *)&gameState), 0xC));
+        sprintf(secondNumber, scptProgressIntegerFormat, BYTE(((u8 *)&gameState), 0x68));
+        sprintf(thirdNumber, scptProgressIntegerFormat, BYTE(((u8 *)&gameState), 0xC4));
         sprintf(result, scptProgressMessageFormats[5], firstNumber, secondNumber, thirdNumber); break;
     case 6:
-        sprintf(firstNumber, scptProgressIntegerFormat, BYTE(lbl_8030B7F4, 0x120));
-        sprintf(secondNumber, scptProgressIntegerFormat, BYTE(lbl_8030B7F4, 0x17C));
-        sprintf(thirdNumber, scptProgressIntegerFormat, BYTE(lbl_8030B7F4, 0x1D8));
+        sprintf(firstNumber, scptProgressIntegerFormat, BYTE(((u8 *)&gameState), 0x120));
+        sprintf(secondNumber, scptProgressIntegerFormat, BYTE(((u8 *)&gameState), 0x17C));
+        sprintf(thirdNumber, scptProgressIntegerFormat, BYTE(((u8 *)&gameState), 0x1D8));
         sprintf(result, scptProgressMessageFormats[6], firstNumber, secondNumber, thirdNumber); break;
     case 7:
         openedTreasureCount = 0;
@@ -550,7 +551,7 @@ s32 scptCmdAwardItemOnce(u16 flags, scptEventRecord *record)
         } else {
             sprintf(number, scptProgressIntegerFormat, 1);
             sprintf(text, scptAwardGoldQuantityFormat, number);
-            have = U32(lbl_8030B7F4, 0x34C);
+            have = U32(((u8 *)&gameState), 0x34C);
         }
         U32(lbl_8030CEA0, 0x15C8) = 1;
         if (SCPT_BIT(bit) == 1) {
@@ -568,7 +569,7 @@ s32 scptCmdAwardItemOnce(u16 flags, scptEventRecord *record)
             SCPT_SET(bit);
             if (item < 0x200) {
                 for (i = 0; i < (s32)have; i++) inventoryAddItem((s16)item);
-            } else { U32(lbl_8030B7F4, 0x34C) += have; }
+            } else { U32(((u8 *)&gameState), 0x34C) += have; }
             SCPT_AWARD_SETUP(vec);
         } else {
             scptStartActorDefaultMotion(0xFFFF, 1, 0, 100);
@@ -608,7 +609,7 @@ s32 scptCmdOpenTreasure(u16 flags, scptEventRecord *record)
         } else {
             sprintf(number, scptProgressIntegerFormat, amount);
             sprintf(text, scptAwardGoldQuantityFormat, number);
-            have = U32(lbl_8030B7F4, 0x34C);
+            have = U32(((u8 *)&gameState), 0x34C);
         }
         U32(lbl_8030CEA0, 0x15C8) = 1;
         if (SCPT_BIT(entry + 0x800) == 1) {
@@ -631,7 +632,7 @@ s32 scptCmdOpenTreasure(u16 flags, scptEventRecord *record)
             SCPT_SET(entry + 0x800);
             if (item < 0x200) {
                 for (i = 0; i < (s32)have; i++) inventoryAddItem((s16)item);
-            } else U32(lbl_8030B7F4, 0x34C) += have;
+            } else U32(((u8 *)&gameState), 0x34C) += have;
             scptStartActorMotion(id, 0, 0x7FFFFFFF, 100);
             if (SCPT_SPECIAL()) { SCPT_SPECIAL_SETUP(); }
             else { SCPT_AWARD_SETUP(vec); }
@@ -1223,18 +1224,18 @@ void scptDrawUnlockedTitleList(scptTitleListWork *work)
 void scptInitializeProgressVariables(void)
 {
     s32 openedTreasureCount = 0, i;
-    U32(lbl_8030CEA0, 0x163C) = S16(lbl_8030B7F4, 0x344);
-    U32(lbl_8030CEA0, 0x1640) = U32(lbl_8030B7F4, 0x350);
-    U32(lbl_8030CEA0, 0x1644) = S16(lbl_8030B7F4, 0x346);
-    U32(lbl_8030CEA0, 0x1648) = BYTE(lbl_8030B7F4, 0xC);
-    U32(lbl_8030CEA0, 0x164C) = BYTE(lbl_8030B7F4, 0x68);
-    U32(lbl_8030CEA0, 0x1650) = BYTE(lbl_8030B7F4, 0xC4);
-    U32(lbl_8030CEA0, 0x1654) = BYTE(lbl_8030B7F4, 0x120);
-    U32(lbl_8030CEA0, 0x1658) = BYTE(lbl_8030B7F4, 0x17C);
-    U32(lbl_8030CEA0, 0x165C) = BYTE(lbl_8030B7F4, 0x1D8);
+    U32(lbl_8030CEA0, 0x163C) = S16(((u8 *)&gameState), 0x344);
+    U32(lbl_8030CEA0, 0x1640) = U32(((u8 *)&gameState), 0x350);
+    U32(lbl_8030CEA0, 0x1644) = S16(((u8 *)&gameState), 0x346);
+    U32(lbl_8030CEA0, 0x1648) = BYTE(((u8 *)&gameState), 0xC);
+    U32(lbl_8030CEA0, 0x164C) = BYTE(((u8 *)&gameState), 0x68);
+    U32(lbl_8030CEA0, 0x1650) = BYTE(((u8 *)&gameState), 0xC4);
+    U32(lbl_8030CEA0, 0x1654) = BYTE(((u8 *)&gameState), 0x120);
+    U32(lbl_8030CEA0, 0x1658) = BYTE(((u8 *)&gameState), 0x17C);
+    U32(lbl_8030CEA0, 0x165C) = BYTE(((u8 *)&gameState), 0x1D8);
     for (i = 0; i < 119; i++) if (SCPT_BIT(i + 0x800) == 1) openedTreasureCount++;
     S32(lbl_8030CEA0, 0x1660) = (s32)(scptProgressPercentScale[0] * ((f32)openedTreasureCount / scptTreasureFlagCount[0]));
-    U32(lbl_8030CEA0, 0x1664) = BYTE(lbl_8030B7F4, 0x32D);
+    U32(lbl_8030CEA0, 0x1664) = BYTE(((u8 *)&gameState), 0x32D);
     U32(lbl_8030CEA0, 0x17A0) = BYTE(lbl_80310A1C, 0x4E);
     U32(lbl_8030CEA0, 0x17A0) |= (u32)BYTE(lbl_80310A1C, 0x4F) << 8;
     U32(lbl_8030CEA0, 0x17A0) |= (u32)BYTE(lbl_80310A1C, 0x50) << 16;

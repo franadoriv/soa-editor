@@ -24,7 +24,7 @@ void bSelectAvailableCommandActor(void)
         lbl_80347330 = 0;
         lbl_8034732C = 0;
     }
-    partyCursor = (bCommandSelectionPartyView *)((u32)&lbl_8030B7F4 + (u32)lbl_80347330);
+    partyCursor = (bCommandSelectionPartyView *)((u32)&gameState + (u32)lbl_80347330);
     actorStatsCursor = &lbl_80309DE4[lbl_80347330];
     actionPlan = &lbl_80309174[lbl_80347330];
     for (;;) {

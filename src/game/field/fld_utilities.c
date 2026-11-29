@@ -463,4 +463,4 @@ void fldInitBattleResults(void)
 }
 
 /* [V] The B50 pool object is float -1 followed by an unused zero word. */
-__declspec(section ".sdata2") const f32 unk_8008F9B8_poolTail = 0.0f;
+__declspec(section ".sdata2") const f32 fldUtilitiesPoolTail = 0.0f;

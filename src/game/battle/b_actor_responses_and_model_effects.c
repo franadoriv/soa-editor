@@ -569,4 +569,4 @@ void bEffectTargetFadeSequenceTask(UnkTask *task) {
 }
 
 /* [V] The private pool ends with a zero word after the 1.0f literal. */
-__declspec(section ".sdata2") const f32 unk_8008DEEC_poolTail = 0.0f;
+__declspec(section ".sdata2") const f32 bActorResponsesPoolTail = 0.0f;

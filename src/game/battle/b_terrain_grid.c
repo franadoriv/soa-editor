@@ -9,7 +9,7 @@ extern UnkTask *lbl_80309700[12];
 extern bPlacementMapView lbl_80309E5C;
 extern bItemUseDefinitionView lbl_802C7C34[];
 extern bFormationRosterView *lbl_80347384;
-extern Unk_80083D3C_State *lbl_80347390;
+extern bActorPlacementState *lbl_80347390;
 extern u8 *lbl_80347350, *lbl_80347354;
 extern u8 lbl_80347340;
 extern s32 lbl_80347344;

@@ -1,15 +1,15 @@
 #include "game/system/party_inventory.h"
 #include "game/task.h"
+#include "game/system/game_state.h"
 
-extern E4C70GameState lbl_8030B7F4;
-extern const E4C70Item20 lbl_802C5790[];
-extern const E4C70Item28 lbl_802C6190[];
-extern const E4C70Item28 lbl_802C6E10[];
-extern const E4C70Item24A lbl_802C7C34[];
-extern const E4C70Item16 lbl_802C8774[];
-extern const E4C70Item24B lbl_802D7E4C[];
-extern const E4C70Item28B lbl_802D83EC[];
-extern const E4C70Item24C lbl_802D8A2C[];
+extern const WeaponRecord lbl_802C5790[];
+extern const EquipmentRecord lbl_802C6190[];
+extern const EquipmentRecord lbl_802C6E10[];
+extern const UsableItemRecord lbl_802C7C34[];
+extern const KeyItemRecord lbl_802C8774[];
+extern const ShipWeaponRecord lbl_802D7E4C[];
+extern const ShipAccessoryRecord lbl_802D83EC[];
+extern const ShipItemRecord lbl_802D8A2C[];
 extern const s8 lbl_802D4600[];
 extern void *lbl_802F6918[];
 extern const s16 lbl_802D4618[8];
@@ -143,18 +143,18 @@ const void *itemGetName(s16 item)
 #pragma dont_inline on
 s32 inventoryGetItemCount(s16 item)
 {
-    E4C70InventoryEntry *entries;
+    InventoryEntry *entries;
     s32 capacity = (s8)inventoryGetCategoryEntryCount(item);
     s32 i;
     switch (itemGetCategory(item)) {
-    case 0: entries = lbl_8030B7F4.inventory.groups.inventory0; break;
-    case 1: entries = lbl_8030B7F4.inventory.groups.inventory1; break;
-    case 2: entries = lbl_8030B7F4.inventory.groups.inventory2; break;
-    case 3: entries = lbl_8030B7F4.inventory.groups.inventory3; break;
-    case 4: entries = lbl_8030B7F4.inventory.groups.inventory4; break;
-    case 5: entries = lbl_8030B7F4.inventory.groups.inventory5; break;
-    case 6: entries = lbl_8030B7F4.inventory.groups.inventory6; break;
-    case 7: entries = lbl_8030B7F4.inventory.groups.inventory7; break;
+    case 0: entries = gameState.inventory.groups.weapons; break;
+    case 1: entries = gameState.inventory.groups.armor; break;
+    case 2: entries = gameState.inventory.groups.accessories; break;
+    case 3: entries = gameState.inventory.groups.items; break;
+    case 4: entries = gameState.inventory.groups.keyItems; break;
+    case 5: entries = gameState.inventory.groups.shipWeapons; break;
+    case 6: entries = gameState.inventory.groups.shipAccessories; break;
+    case 7: entries = gameState.inventory.groups.shipItems; break;
     }
     for (i = 0; i < capacity; ++i) {
         if (entries[i].item == item) return (u8)entries[i].count;
@@ -176,19 +176,19 @@ s32 inventoryGetOwnedItemMask(void)
 
 void charSetEquipment2(s32 index, s16 item)
 {
-    lbl_8030B7F4.characters[index].equipment2 = item;
+    gameState.characters[index].accessoryId = item;
     partyRecalcDerivedStats();
 }
 
 void characterSetEquipment1(s32 index, s16 item)
 {
-    lbl_8030B7F4.characters[index].equipment1 = item;
+    gameState.characters[index].armorId = item;
     partyRecalcDerivedStats();
 }
 
 void setCharacterEquipment0AndRecalc(s32 index, s16 item)
 {
-    lbl_8030B7F4.characters[index].equipment0 = item;
+    gameState.characters[index].weaponId = item;
     partyRecalcDerivedStats();
 }
 
@@ -199,7 +199,7 @@ void inventorySortGroup(s32 group, u32 flags)
     s16 offsets[8] = { 0, 80, 160, 240, 320, 430, 470, 400 };
     s32 (*compare)(const void *, const void *) = inventoryCompareItemsBySortB;
     if (flags & 1) compare = inventoryCompareEntriesBySortA;
-    qsort(&lbl_8030B7F4.inventory.entries[offsets[group]], (u32)counts[group], 4, compare);
+    qsort(&gameState.inventory.entries[offsets[group]], (u32)counts[group], 4, compare);
 }
 
 /* NON_MATCHING: inventoryCompareItemsBySortB - Typed record indexing and jump-table lowering remain different. */
@@ -268,7 +268,7 @@ s32 inventoryGetAbilityUpgradeItemCount(void)
     return inventoryGetItemCount(0x102);
 }
 
-s32 effectGetValueForKind(const E4C70Effect *effect, s32 kind)
+s32 effectGetValueForKind(const ItemEffect *effect, s32 kind)
 {
     s32 result = 0;
     if (effect->kind == kind) result = effect->value;
@@ -483,10 +483,10 @@ s32 itemGetEffectValue(s32 item, s32 kind)
 {
     s32 total = 0;
     s32 i;
-    const E4C70Effect *effects;
+    const ItemEffect *effects;
     switch (itemGetCategory((s16)item)) {
     case 0: {
-        const E4C70Item20 *record = &lbl_802C5790[(s16)item];
+        const WeaponRecord *record = &lbl_802C5790[(s16)item];
         if (record->effect.kind == kind) total = record->effect.value;
         if (kind == 0x10) total = (s16)(total + record->base18);
         if (kind == 0x13) total += record->base1A;
@@ -505,7 +505,7 @@ s32 itemGetEffectValue(s32 item, s32 kind)
         }
         break;
     case 5: {
-        const E4C70Item24B *record = &lbl_802D7E4C[(s16)item - 0x190];
+        const ShipWeaponRecord *record = &lbl_802D7E4C[(s16)item - 0x190];
         if (record->effect.kind == kind) total = (s16)(total + record->effect.value);
         if (kind == 0x10) total = (s16)(total + record->base14);
         if (kind == 0x13) total += record->base16;
@@ -657,12 +657,12 @@ s32 partyRecalcDerivedStats(void)
     for (i = 0; i < 5; ++i) lbl_8030B4D4.modifiers[i] = -1;
     lbl_8030B4D4.partyCount = 0;
     for (i = 0; i < 4; ++i) {
-        if (lbl_8030B7F4.party[i] != -1) ++lbl_8030B4D4.partyCount;
+        if (gameState.party[i] != -1) ++lbl_8030B4D4.partyCount;
     }
     for (i = 0; i < 6; ++i) charRecalcDerivedStats(i);
     for (i = 0; i < 4; ++i) {
         characterDerivedStats *character;
-        s32 index = lbl_8030B7F4.party[i];
+        s32 index = gameState.party[i];
         if (index == -1) break;
         character = &lbl_8030B4D4.characters[index];
         if (character->flags & 0x10000) suppressSecondAggregate = 1;
@@ -683,17 +683,17 @@ BOOL partyInsertCharacter(s32 index)
 {
     s32 i, pass, j;
     for (i = 0; i < 4; ++i) {
-        if (lbl_8030B7F4.party[i] == index) return 0;
-        if (lbl_8030B7F4.party[i] == -1) {
-            lbl_8030B7F4.party[i] = (s8)index;
+        if (gameState.party[i] == index) return 0;
+        if (gameState.party[i] == -1) {
+            gameState.party[i] = (s8)index;
             lbl_8030B4D4.partyCount = (s8)((u8)lbl_8030B4D4.partyCount + 1U);
             for (pass = 0; pass < 4; ++pass) {
                 for (j = 0; j < 3; ++j) {
-                    s8 left = lbl_8030B7F4.party[j];
-                    s8 right = lbl_8030B7F4.party[j + 1];
+                    s8 left = gameState.party[j];
+                    s8 right = gameState.party[j + 1];
                     if (right != -1 && left > right) {
-                        lbl_8030B7F4.party[j] = right;
-                        lbl_8030B7F4.party[j + 1] = left;
+                        gameState.party[j] = right;
+                        gameState.party[j + 1] = left;
                     }
                 }
             }
@@ -708,18 +708,18 @@ BOOL partyInsertCharacter(s32 index)
 /* NON_MATCHING: inventoryDecrementItem - pass 1: typed inventory entries change search/count loop registers and narrowing placement. */
 void inventoryDecrementItem(s16 item, u32 group)
 {
-    E4C70InventoryEntry *entries;
+    InventoryEntry *entries;
     s32 capacity;
     s32 i;
     switch (group) {
-    case 0: entries = lbl_8030B7F4.inventory.groups.inventory0; capacity = 80; break;
-    case 1: entries = lbl_8030B7F4.inventory.groups.inventory1; capacity = 80; break;
-    case 2: entries = lbl_8030B7F4.inventory.groups.inventory2; capacity = 80; break;
-    case 3: entries = lbl_8030B7F4.inventory.groups.inventory3; capacity = 80; break;
-    case 4: entries = lbl_8030B7F4.inventory.groups.inventory4; capacity = 80; break;
-    case 5: entries = lbl_8030B7F4.inventory.groups.inventory5; capacity = 40; break;
-    case 6: entries = lbl_8030B7F4.inventory.groups.inventory6; capacity = 40; break;
-    case 7: entries = lbl_8030B7F4.inventory.groups.inventory7; capacity = 30; break;
+    case 0: entries = gameState.inventory.groups.weapons; capacity = 80; break;
+    case 1: entries = gameState.inventory.groups.armor; capacity = 80; break;
+    case 2: entries = gameState.inventory.groups.accessories; capacity = 80; break;
+    case 3: entries = gameState.inventory.groups.items; capacity = 80; break;
+    case 4: entries = gameState.inventory.groups.keyItems; capacity = 80; break;
+    case 5: entries = gameState.inventory.groups.shipWeapons; capacity = 40; break;
+    case 6: entries = gameState.inventory.groups.shipAccessories; capacity = 40; break;
+    case 7: entries = gameState.inventory.groups.shipItems; capacity = 30; break;
     }
     for (i = 0; i < capacity; ++i) {
         if (entries[i].item == item) {
@@ -733,18 +733,18 @@ void inventoryDecrementItem(s16 item, u32 group)
 /* NON_MATCHING: inventoryGetItemCountInGroup - pass 1: typed inventory entries change search/count loop registers and narrowing placement. */
 s32 inventoryGetItemCountInGroup(s16 item, u32 group)
 {
-    E4C70InventoryEntry *entries;
+    InventoryEntry *entries;
     s32 capacity;
     s32 i;
     switch (group) {
-    case 0: entries = lbl_8030B7F4.inventory.groups.inventory0; capacity = 80; break;
-    case 1: entries = lbl_8030B7F4.inventory.groups.inventory1; capacity = 80; break;
-    case 2: entries = lbl_8030B7F4.inventory.groups.inventory2; capacity = 80; break;
-    case 3: entries = lbl_8030B7F4.inventory.groups.inventory3; capacity = 80; break;
-    case 4: entries = lbl_8030B7F4.inventory.groups.inventory4; capacity = 80; break;
-    case 5: entries = lbl_8030B7F4.inventory.groups.inventory5; capacity = 40; break;
-    case 6: entries = lbl_8030B7F4.inventory.groups.inventory6; capacity = 40; break;
-    case 7: entries = lbl_8030B7F4.inventory.groups.inventory7; capacity = 30; break;
+    case 0: entries = gameState.inventory.groups.weapons; capacity = 80; break;
+    case 1: entries = gameState.inventory.groups.armor; capacity = 80; break;
+    case 2: entries = gameState.inventory.groups.accessories; capacity = 80; break;
+    case 3: entries = gameState.inventory.groups.items; capacity = 80; break;
+    case 4: entries = gameState.inventory.groups.keyItems; capacity = 80; break;
+    case 5: entries = gameState.inventory.groups.shipWeapons; capacity = 40; break;
+    case 6: entries = gameState.inventory.groups.shipAccessories; capacity = 40; break;
+    case 7: entries = gameState.inventory.groups.shipItems; capacity = 30; break;
     }
     for (i = 0; i < capacity; ++i) {
         if (entries[i].item == item) return (u8)entries[i].count;
@@ -755,18 +755,18 @@ s32 inventoryGetItemCountInGroup(s16 item, u32 group)
 /* NON_MATCHING: inventoryAddItemToGroup - pass 1: typed inventory entries change search/count loop registers and narrowing placement. */
 void inventoryAddItemToGroup(s16 item, u32 group)
 {
-    E4C70InventoryEntry *entries;
+    InventoryEntry *entries;
     s32 capacity;
     s32 i;
     switch (group) {
-    case 0: entries = lbl_8030B7F4.inventory.groups.inventory0; capacity = 80; break;
-    case 1: entries = lbl_8030B7F4.inventory.groups.inventory1; capacity = 80; break;
-    case 2: entries = lbl_8030B7F4.inventory.groups.inventory2; capacity = 80; break;
-    case 3: entries = lbl_8030B7F4.inventory.groups.inventory3; capacity = 80; break;
-    case 4: entries = lbl_8030B7F4.inventory.groups.inventory4; capacity = 80; break;
-    case 5: entries = lbl_8030B7F4.inventory.groups.inventory5; capacity = 40; break;
-    case 6: entries = lbl_8030B7F4.inventory.groups.inventory6; capacity = 40; break;
-    case 7: entries = lbl_8030B7F4.inventory.groups.inventory7; capacity = 30; break;
+    case 0: entries = gameState.inventory.groups.weapons; capacity = 80; break;
+    case 1: entries = gameState.inventory.groups.armor; capacity = 80; break;
+    case 2: entries = gameState.inventory.groups.accessories; capacity = 80; break;
+    case 3: entries = gameState.inventory.groups.items; capacity = 80; break;
+    case 4: entries = gameState.inventory.groups.keyItems; capacity = 80; break;
+    case 5: entries = gameState.inventory.groups.shipWeapons; capacity = 40; break;
+    case 6: entries = gameState.inventory.groups.shipAccessories; capacity = 40; break;
+    case 7: entries = gameState.inventory.groups.shipItems; capacity = 30; break;
     }
     for (i = 0; i < capacity; ++i) {
         if (entries[i].item == item) {
@@ -842,7 +842,7 @@ void inventoryAddItem(s16 item)
 /* NON_MATCHING: itemGetEffectValueByKind - pass 1: typed effect arrays and category dispatch change pointer induction and local helper inlining. */
 s32 itemGetEffectValueByKind(s16 item, s32 kind)
 {
-    const E4C70Effect *effects = lbl_802C6E10[item - 0xA0].effects;
+    const ItemEffect *effects = lbl_802C6E10[item - 0xA0].effects;
     s32 i;
     for (i = 0; i < 4; ++i) {
         if (effects[i].kind == kind) return (s8)effects[i].value;
@@ -860,12 +860,12 @@ BOOL partyHpMeetsThresholds(void)
     s32 current = 0;
     s32 maximum = 0;
     for (i = 0; i < 5; ++i) {
-        s32 index = lbl_8030B7F4.party[i];
+        s32 index = gameState.party[i];
         if (index != -1) {
-            E4C70Character *character = &lbl_8030B7F4.characters[index];
-            if ((f32)character->current / (f32)character->maximum < lbl_8034C154) return 0;
-            maximum += character->maximum;
-            current += character->current;
+            CharacterRecord *character = &gameState.characters[index];
+            if ((f32)character->currentHp / (f32)character->maximumHp < lbl_8034C154) return 0;
+            maximum += character->maximumHp;
+            current += character->currentHp;
         }
     }
     return !((f64)((f32)current / (f32)maximum) < lbl_8034C158);
@@ -885,7 +885,7 @@ extern void fn_80296EEC(s32, s32, s32);
 
 /* [V] The six rotation cases preserve the explicit zero arguments and the
  * inverse word rotations, including unsigned negation at INT_MIN. */
-static void e4c70Transform(actorWork *actor)
+static void actorHelperTransform(actorWork *actor)
 {
     u32 x = actor->angles[0], y = actor->angles[1], z = actor->angles[2];
     njTranslate(0, actor->translation[0], actor->translation[1], actor->translation[2]);
@@ -913,7 +913,7 @@ static void e4c70Transform(actorWork *actor)
     njScale(0, actor->scale[0], actor->scale[1], actor->scale[2]);
 }
 
-static void e4c70MaterialMode(actorWork *actor, s32 mode)
+static void actorDrawMaterialMode(actorWork *actor, s32 mode)
 {
     if (actor->modelData != 0 && actor->modelData->header->count > 4 &&
         (actor->modelData->header->flags & 1)) fn_80296EEC(1, 3, mode);
@@ -927,7 +927,7 @@ void actorDrawOrRecordModel(s32 mode, actorWork *actor);
 
 /* [V] The unsigned frame-count conversion is rounded to f32 before the
  * comparison, and subtraction of one wraps as an unsigned word. */
-static f32 e4c70Frame(f32 frame, u32 count)
+static f32 actorDrawFrame(f32 frame, u32 count)
 {
     if (frame >= (f32)count) return (f32)(count - 1U);
     if (frame < 0.0f) return 0.0f;
@@ -947,7 +947,7 @@ void actorDrawTextureRange(actorWork *actor, u8 texture, u8 frame);
 
 /* [V] A track contains signed command indices followed by signed coordinate
  * pairs; even zero strip/vertex counts take one iteration in the original. */
-static s16 e4c70TrackShift(modelUvSnapshot *geometry, s32 axis, u32 delta, BOOL detect)
+static s16 moonfishTrackShift(modelUvSnapshot *geometry, s32 axis, u32 delta, BOOL detect)
 {
     s32 tracks = geometry->trackCount;
     modelUvSnapshotTrack *track = geometry->tracks;
@@ -984,7 +984,7 @@ void modelUvSnapshotShiftV(modelUvSnapshot *geometry, s32 delta);
 void modelUvSnapshotShiftU(modelUvSnapshot *geometry, s32 delta);
 
 extern void DCStoreRangeNoSync(void *, u32);
-static s16 *e4c70CommandShift(s16 *command, u32 x, u32 y, s16 *overflow, BOOL detect)
+static s16 *moonfishCommandShift(s16 *command, u32 x, u32 y, s16 *overflow, BOOL detect)
 {
     s32 opcode;
     do {
@@ -1059,8 +1059,8 @@ void characterRebuildFromExperience(s32);
 s32 characterSetExperienceAndLevelUp(s32, u32);
 void characterSetSkillExperience(s32, s32, s32);
 
-static E4C70Party *e4c70Active(void) { return (E4C70Party *)lbl_8030B7F4.party; }
-static void e4c70Flag(u32 bit, BOOL value)
+static PartyRecord *inventoryActive(void) { return (PartyRecord *)gameState.party; }
+static void inventoryFlag(u32 bit, BOOL value)
 {
     if (value) lbl_80310B3C[bit >> 5] |= 1U << (bit & 31);
     else lbl_80310B3C[bit >> 5] &= ~(1U << (bit & 31));
@@ -1072,24 +1072,24 @@ const playerRankRecord *playerGetRankRecord(void) { return &lbl_802C8E54[(s8)pla
 /* NON_MATCHING: characterInitFromTemplate - pass 1: typed template copies and counted arrays replace the original unrolled byte stores. */
 void characterInitFromTemplate(s32 index)
 {
-    E4C70Character *character = &lbl_8030B7F4.characters[index];
+    CharacterRecord *character = &gameState.characters[index];
     const characterInitialData *base = &lbl_802C4860[index];
     s32 i;
     for (i = 0; i < 11; ++i) character->name[i] = base->name[i];
     character->unkC = 0;
-    character->currentMP = base->mp;
-    character->maximumMP = base->mp;
+    character->currentMp = base->mp;
+    character->maximumMp = base->mp;
     character->mpGrowth = (f32)base->mp;
-    character->unkF = base->kind;
+    character->weaponElement = base->kind;
     character->tier = 0;
-    character->current = base->current;
-    character->maximum = base->maximum;
-    character->stat1C = lbl_802C9184[index][0];
+    character->currentHp = base->current;
+    character->maximumHp = base->maximum;
+    character->spiritGain = lbl_802C9184[index][0];
     character->stat1E = lbl_802C9184[index][1];
     character->stat20 = 1;
     character->stat22 = 0;
     for (i = 0; i < 5; ++i) character->stats[i] = base->stats[i];
-    for (i = 0; i < 8; ++i) character->learned[i] = 0;
+    for (i = 0; i < 8; ++i) character->learnedSkillBits[i] = 0;
     character->experience = base->experience;
     for (i = 0; i < 6; ++i) character->skillExperience[i] = base->skillExperience[i];
     characterRebuildFromExperience(index);
@@ -1097,17 +1097,17 @@ void characterInitFromTemplate(s32 index)
 
 /* NON_MATCHING: partyResetData - pass 1: typed party/inventory initialization uses counted copies instead of unrolled stores. */
 #pragma dont_inline on
-void partyResetData(E4C70Party *party)
+void partyResetData(PartyRecord *party)
 {
     s32 i;
-    memset(party->inventory.groups.inventory0, -1, 0x140);
-    memset(party->inventory.groups.inventory1, -1, 0x140);
-    memset(party->inventory.groups.inventory2, -1, 0x140);
-    memset(party->inventory.groups.inventory3, -1, 0x140);
-    memset(party->inventory.groups.inventory4, -1, 0x140);
-    memset(party->inventory.groups.inventory5, -1, 0xA0);
-    memset(party->inventory.groups.inventory6, -1, 0xA0);
-    memset(party->inventory.groups.inventory7, -1, 0x78);
+    memset(party->inventory.groups.weapons, -1, 0x140);
+    memset(party->inventory.groups.armor, -1, 0x140);
+    memset(party->inventory.groups.accessories, -1, 0x140);
+    memset(party->inventory.groups.items, -1, 0x140);
+    memset(party->inventory.groups.keyItems, -1, 0x140);
+    memset(party->inventory.groups.shipWeapons, -1, 0xA0);
+    memset(party->inventory.groups.shipAccessories, -1, 0xA0);
+    memset(party->inventory.groups.shipItems, -1, 0x78);
     for (i = 0; i < 5; ++i) party->members[i] = -1;
     party->count = 0;
     /* Template byte/halfword source addresses are format fields, not text copies. */
@@ -1124,7 +1124,7 @@ void partyResetData(E4C70Party *party)
 #pragma dont_inline on
 void characterSetSkillExperience(s32 index, s32 skill, s32 experience)
 {
-    E4C70Character *character = &lbl_8030B7F4.characters[index];
+    CharacterRecord *character = &gameState.characters[index];
     characterDerivedStats *derived = &lbl_8030B4D4.characters[index];
     s32 previousExperience = character->skillExperience[skill];
     s32 offset = index * 36 + skill * 6;
@@ -1142,7 +1142,7 @@ void characterSetSkillExperience(s32 index, s32 skill, s32 experience)
         if (threshold > previousExperience) {
             for (i = 0; i < 36; ++i) {
                 if (lbl_803474D8->abilityThresholds[i].kind == skill && lbl_803474D8->abilityThresholds[i].level == level + 1) {
-                    character->learned[i / 8] |= 1U << (i % 8);
+                    character->learnedSkillBits[i / 8] |= 1U << (i % 8);
                     break;
                 }
             }
@@ -1155,18 +1155,18 @@ void characterSetSkillExperience(s32 index, s32 skill, s32 experience)
 /* NON_MATCHING: characterUnlockTierAbilities - pass 1: typed learned-bit array and counted descriptor traversal change mask and loop registers. */
 void characterUnlockTierAbilities(s32 index)
 {
-    E4C70Character *character = &lbl_8030B7F4.characters[index];
+    CharacterRecord *character = &gameState.characters[index];
     s32 i;
     for (i = 36; i < 60; ++i) {
         if (lbl_803474D8->abilityThresholds[i].kind == index && lbl_803474D8->abilityThresholds[i].level <= character->tier)
-            character->learned[i / 8] |= 1U << (i % 8);
+            character->learnedSkillBits[i / 8] |= 1U << (i % 8);
     }
 }
 
 /* NON_MATCHING: characterRebuildFromExperience - pass 1: typed experience/skill arrays and a shared learned-bit traversal change inline expansion. */
 void characterRebuildFromExperience(s32 index)
 {
-    E4C70Character *character = &lbl_8030B7F4.characters[index];
+    CharacterRecord *character = &gameState.characters[index];
     u32 experience = character->experience;
     s32 skill;
     character->experience = 0;
@@ -1185,19 +1185,19 @@ void characterRebuildFromExperience(s32 index)
 BOOL partyRemoveMemberAndOwnedEquipment(s32 index)
 {
     s32 i, j;
-    E4C70Character *character = &lbl_8030B7F4.characters[index];
-    e4c70Flag((u32)index + 0x408U, 0);
-    e4c70Flag((u32)index + 0x402U, 1);
+    CharacterRecord *character = &gameState.characters[index];
+    inventoryFlag((u32)index + 0x408U, 0);
+    inventoryFlag((u32)index + 0x402U, 1);
     for (i = 0; i < 4; ++i) {
-        if (lbl_8030B7F4.party[i] == index) {
-            for (j = i; j < 3; ++j) lbl_8030B7F4.party[j] = lbl_8030B7F4.party[j + 1];
-            lbl_8030B7F4.party[3] = -1;
+        if (gameState.party[i] == index) {
+            for (j = i; j < 3; ++j) gameState.party[j] = gameState.party[j + 1];
+            gameState.party[3] = -1;
             lbl_8030B4D4.partyCount = (s8)((u8)lbl_8030B4D4.partyCount - 1U);
-            inventoryRemoveGroup0Item(character->equipment0);
-            inventoryRemoveItemGroup1(character->equipment1);
-            inventoryRemoveItemFromGroup2(character->equipment2);
+            inventoryRemoveGroup0Item(character->weaponId);
+            inventoryRemoveItemGroup1(character->armorId);
+            inventoryRemoveItemFromGroup2(character->accessoryId);
             partyRecalcDerivedStats();
-            if (index == 2) lbl_8030B7F4.flagsB50 &= ~4U;
+            if (index == 2) gameState.flagsB50 &= ~4U;
             return 1;
         }
     }
@@ -1208,18 +1208,18 @@ BOOL partyRemoveMemberAndOwnedEquipment(s32 index)
 BOOL partyRemoveMemberAndClearSecondaryEquipment(s32 index)
 {
     s32 i, j;
-    E4C70Character *character = &lbl_8030B7F4.characters[index];
-    e4c70Flag((u32)index + 0x408U, 0);
-    e4c70Flag((u32)index + 0x402U, 1);
+    CharacterRecord *character = &gameState.characters[index];
+    inventoryFlag((u32)index + 0x408U, 0);
+    inventoryFlag((u32)index + 0x402U, 1);
     for (i = 0; i < 4; ++i) {
-        if (lbl_8030B7F4.party[i] == index) {
-            for (j = i; j < 3; ++j) lbl_8030B7F4.party[j] = lbl_8030B7F4.party[j + 1];
-            lbl_8030B7F4.party[3] = -1;
+        if (gameState.party[i] == index) {
+            for (j = i; j < 3; ++j) gameState.party[j] = gameState.party[j + 1];
+            gameState.party[3] = -1;
             lbl_8030B4D4.partyCount = (s8)((u8)lbl_8030B4D4.partyCount - 1U);
-            inventoryRemoveGroup0Item(character->equipment0);
-            character->equipment1 = character->equipment2 = -1;
+            inventoryRemoveGroup0Item(character->weaponId);
+            character->armorId = character->accessoryId = -1;
             partyRecalcDerivedStats();
-            if (index == 2) lbl_8030B7F4.flagsB50 &= ~4U;
+            if (index == 2) gameState.flagsB50 &= ~4U;
             return 1;
         }
     }
@@ -1230,14 +1230,14 @@ BOOL partyRemoveMemberAndClearSecondaryEquipment(s32 index)
 BOOL partyAddMemberFromTemplate(s32 index)
 {
     const characterInitialData *base = &lbl_802C4860[index];
-    E4C70Character *character = &lbl_8030B7F4.characters[index];
-    e4c70Flag((u32)index + 0x408U, 1);
-    e4c70Flag((u32)index + 0x402U, 1);
-    inventoryAddItemToGroup0(base->equipment[0]); character->equipment0 = base->equipment[0];
-    inventoryAddItemToGroup1(base->equipment[1]); character->equipment1 = base->equipment[1];
-    inventoryAddItemToGroup2(base->equipment[2]); character->equipment2 = base->equipment[2];
+    CharacterRecord *character = &gameState.characters[index];
+    inventoryFlag((u32)index + 0x408U, 1);
+    inventoryFlag((u32)index + 0x402U, 1);
+    inventoryAddItemToGroup0(base->equipment[0]); character->weaponId = base->equipment[0];
+    inventoryAddItemToGroup1(base->equipment[1]); character->armorId = base->equipment[1];
+    inventoryAddItemToGroup2(base->equipment[2]); character->accessoryId = base->equipment[2];
     if (partyInsertCharacter(index)) {
-        if (index == 2) lbl_8030B7F4.flagsB50 |= 4;
+        if (index == 2) gameState.flagsB50 |= 4;
         return 1;
     }
     inventoryRemoveGroup0Item(base->equipment[0]);
@@ -1246,35 +1246,41 @@ BOOL partyAddMemberFromTemplate(s32 index)
     return 0;
 }
 
-/* NON_MATCHING: characterHasLearnedSkill - pass 1: defined word-shift semantics replace the signed rotate/remainder idiom. */
-BOOL characterHasLearnedSkill(const E4C70Character *character, s8 skill)
+/* [V] One bit of the learned table, tested with a signed quotient and remainder. A negative skill makes
+ * the shift count 57 to 63, for which the console's shift gives 0; C leaves such a count undefined, so
+ * other compilers get the same result spelled out. */
+BOOL characterHasLearnedSkill(const CharacterRecord *character, s8 skill)
 {
+#ifdef __MWERKS__
+    return ((s8)character->learnedSkillBits[skill / 8] & (1 << (skill % 8))) != 0;
+#else
     s32 remainder = skill % 8;
     u32 shift = (u32)remainder & 63U;
     u32 mask = shift < 32 ? 1U << shift : 0U;
-    return ((u32)(s32)(s8)character->learned[skill / 8] & mask) != 0;
+    return ((u32)(s32)(s8)character->learnedSkillBits[skill / 8] & mask) != 0;
+#endif
 }
 
-typedef struct E4C70ResourceEntry { s32 id; u32 offset; } E4C70ResourceEntry;
-typedef struct E4C70ResourceGroup { s16 id; s8 members[8]; } E4C70ResourceGroup;
-typedef struct E4C70Resources { E4C70ResourceEntry entries[84]; E4C70ResourceGroup groups[1]; } E4C70Resources;
-typedef struct E4C70Resource { u8 prefix[0x15]; u8 kind; } E4C70Resource;
-extern E4C70Resources *lbl_803474B8;
+typedef struct ResourceEntry { s32 id; u32 offset; } ResourceEntry;
+typedef struct ResourceGroup { s16 id; s8 members[8]; } ResourceGroup;
+typedef struct ResourceTable { ResourceEntry entries[84]; ResourceGroup groups[1]; } ResourceTable;
+typedef struct ResourceRecord { u8 prefix[0x15]; u8 kind; } ResourceRecord;
+extern ResourceTable *lbl_803474B8;
 extern const char lbl_802D468C[];
 extern void debugPrintf(const char *, ...);
 
 /* NON_MATCHING: fn_801F53A4 - pass 1: typed resource/group records and structured lookup change loop and error-path registers. */
 BOOL fn_801F53A4(s32 group)
 {
-    E4C70Resources *resources = lbl_803474B8;
+    ResourceTable *resources = lbl_803474B8;
     s32 memberIndex, recordIndex;
     for (memberIndex = 0; memberIndex < 8; ++memberIndex) {
         s8 memberId = resources->groups[group].members[memberIndex];
-        E4C70Resource *memberRecord = 0;
+        ResourceRecord *memberRecord = 0;
         if (memberId == -1) break;
         for (recordIndex = 0; recordIndex < 84; ++recordIndex) {
             if (resources->entries[recordIndex].id == memberId) {
-                memberRecord = (E4C70Resource *)((u8 *)lbl_803474B8 + resources->entries[recordIndex].offset);
+                memberRecord = (ResourceRecord *)((u8 *)lbl_803474B8 + resources->entries[recordIndex].offset);
                 break;
             }
         }
@@ -1284,18 +1290,18 @@ BOOL fn_801F53A4(s32 group)
     return 1;
 }
 
-static s16 e4c70EquipmentEffect(E4C70Character *character, s32 kind)
+static s16 inventoryEquipmentEffect(CharacterRecord *character, s32 kind)
 {
     s16 total = 0;
-    if (character->equipment0 != -1) total = (s16)itemGetEffectValue(character->equipment0, kind);
-    if (character->equipment1 != -1) total = (s16)((u32)(s32)total + (u32)itemGetEffectValue(character->equipment1, kind));
-    if (character->equipment2 != -1) total = (s16)((u32)(s32)total + (u32)itemGetEffectValue(character->equipment2, kind));
+    if (character->weaponId != -1) total = (s16)itemGetEffectValue(character->weaponId, kind);
+    if (character->armorId != -1) total = (s16)((u32)(s32)total + (u32)itemGetEffectValue(character->armorId, kind));
+    if (character->accessoryId != -1) total = (s16)((u32)(s32)total + (u32)itemGetEffectValue(character->accessoryId, kind));
     return total;
 }
 
 void characterCalcBattleStats(characterDerivedStats *derived, s32 index);
 
-static BOOL e4c70HasEffect(const E4C70Effect *effects, u8 kind)
+static BOOL inventoryHasEffect(const ItemEffect *effects, u8 kind)
 {
     s32 i;
     for (i = 0; i < 4; ++i) if ((u8)effects[i].kind == kind) return 1;
@@ -1305,41 +1311,41 @@ static BOOL e4c70HasEffect(const E4C70Effect *effects, u8 kind)
 /* NON_MATCHING: charRecalcDerivedStats - pass 1: typed derived-state arrays and shared effect helpers replace unrolled field and flag blocks. */
 void charRecalcDerivedStats(s32 index)
 {
-    E4C70Character *character = &lbl_8030B7F4.characters[index];
+    CharacterRecord *character = &gameState.characters[index];
     characterDerivedStats *derived = &lbl_8030B4D4.characters[index];
     const characterInitialData *base = &lbl_802C4860[index];
-    const E4C70Effect *effects;
+    const ItemEffect *effects;
     s32 i, j;
     s16 value;
     derived->experienceRemaining = (s32)((u32)lbl_803474D8->characterExperienceThresholds[index][character->level] - character->experience);
     for (i = 0; i < 6; ++i)
         derived->skillExperienceRemaining[i] = (s32)((u32)(s32)lbl_803474D8->skillExperienceThresholds[index * 36 + i * 6 + character->skillLevels[i]] - (u32)character->skillExperience[i]);
-    derived->effect0 = e4c70EquipmentEffect(character, 0x48);
-    derived->maximumHp = character->maximum;
-    derived->maximumHp = (s16)(derived->maximumHp + e4c70EquipmentEffect(character, 0x4C));
+    derived->effect0 = inventoryEquipmentEffect(character, 0x48);
+    derived->maximumHp = character->maximumHp;
+    derived->maximumHp = (s16)(derived->maximumHp + inventoryEquipmentEffect(character, 0x4C));
     if (derived->maximumHp > 9999) derived->maximumHp = 9999;
     derived->aggregate8 = character->stat1E;
-    derived->aggregate8 = (s16)(derived->aggregate8 + e4c70EquipmentEffect(character, 0x4B));
-    derived->aggregate6 = character->stat1C;
-    derived->aggregate6 = (s16)(derived->aggregate6 + e4c70EquipmentEffect(character, 0x4A));
+    derived->aggregate8 = (s16)(derived->aggregate8 + inventoryEquipmentEffect(character, 0x4B));
+    derived->aggregate6 = character->spiritGain;
+    derived->aggregate6 = (s16)(derived->aggregate6 + inventoryEquipmentEffect(character, 0x4A));
     if (derived->aggregate6 > derived->aggregate8) derived->aggregate6 = derived->aggregate8;
     derived->effectE = base->effectE;
-    derived->effectE = (s16)(derived->effectE + e4c70EquipmentEffect(character, 0x49));
+    derived->effectE = (s16)(derived->effectE + inventoryEquipmentEffect(character, 0x49));
     for (i = 0; i < 6; ++i) {
         derived->resistances[i] = base->resistances[i];
-        derived->resistances[i] = (s16)(derived->resistances[i] + e4c70EquipmentEffect(character, 0x20 + i));
+        derived->resistances[i] = (s16)(derived->resistances[i] + inventoryEquipmentEffect(character, 0x20 + i));
     }
     for (i = 0; i < 16; ++i) {
         derived->properties[i] = base->properties[i];
-        derived->properties[i] = (s16)(derived->properties[i] + e4c70EquipmentEffect(character, 0x30 + i));
+        derived->properties[i] = (s16)(derived->properties[i] + inventoryEquipmentEffect(character, 0x30 + i));
     }
     for (i = 0; i < 5; ++i) {
         derived->stats[i] = character->stats[i];
-        derived->stats[i] = (s16)(derived->stats[i] + e4c70EquipmentEffect(character, i));
+        derived->stats[i] = (s16)(derived->stats[i] + inventoryEquipmentEffect(character, i));
         if (derived->stats[i] > 999) derived->stats[i] = 999;
     }
     characterCalcBattleStats(derived, index);
-    effects = lbl_802C6E10[character->equipment2 - 0xA0].effects;
+    effects = lbl_802C6E10[character->accessoryId - 0xA0].effects;
     for (i = 0; i < 5; ++i) {
         u8 kind;
         s8 modifier = -1;
@@ -1351,24 +1357,24 @@ void charRecalcDerivedStats(s32 index)
     }
     derived->flags &= 0xFFF8FFB3U;
     derived->flags &= ~0x10000U;
-    if ((character->equipment1 != -1 && e4c70HasEffect(lbl_802C6190[character->equipment1 - 0x50].effects, 0x44)) ||
-        (character->equipment2 != -1 && e4c70HasEffect(lbl_802C6E10[character->equipment2 - 0xA0].effects, 0x44))) derived->flags |= 0x10000;
-    if (e4c70EquipmentEffect(character, 0x40) != 0) derived->flags |= 8;
-    if (e4c70EquipmentEffect(character, 0x41) != 0) derived->flags |= 4;
-    if (e4c70EquipmentEffect(character, 0x42) != 0) derived->flags |= 0x40;
-    value = e4c70EquipmentEffect(character, 0x4E);
+    if ((character->armorId != -1 && inventoryHasEffect(lbl_802C6190[character->armorId - 0x50].effects, 0x44)) ||
+        (character->accessoryId != -1 && inventoryHasEffect(lbl_802C6E10[character->accessoryId - 0xA0].effects, 0x44))) derived->flags |= 0x10000;
+    if (inventoryEquipmentEffect(character, 0x40) != 0) derived->flags |= 8;
+    if (inventoryEquipmentEffect(character, 0x41) != 0) derived->flags |= 4;
+    if (inventoryEquipmentEffect(character, 0x42) != 0) derived->flags |= 0x40;
+    value = inventoryEquipmentEffect(character, 0x4E);
     if ((s8)value != 0) { derived->flags |= 0x40000; derived->effectA = (s8)value; }
     derived->effectC = 0;
-    value = e4c70EquipmentEffect(character, 0x4D);
+    value = inventoryEquipmentEffect(character, 0x4D);
     if ((s8)value != 0) { derived->flags |= 0x20000; derived->effectC = (s8)value; }
-    value = e4c70EquipmentEffect(character, 0x4F);
+    value = inventoryEquipmentEffect(character, 0x4F);
     for (i = 0; i < 16; ++i) derived->properties[i] = (s16)(derived->properties[i] + (s8)value);
 }
 
 /* NON_MATCHING: characterCalcBattleStats - pass 1: shared effect accumulation and typed stat arrays replace repeated equipment-query blocks. */
 void characterCalcBattleStats(characterDerivedStats *derived, s32 index)
 {
-    E4C70Character *character = &lbl_8030B7F4.characters[index];
+    CharacterRecord *character = &gameState.characters[index];
     s32 i;
     for (i = 0; i < 5; ++i) {
         s16 base;
@@ -1379,7 +1385,7 @@ void characterCalcBattleStats(characterDerivedStats *derived, s32 index)
         case 4: base = derived->stats[3]; break;
         }
         derived->battleStats[i] = base;
-        derived->battleStats[i] = (s16)(derived->battleStats[i] + e4c70EquipmentEffect(character, 0x10 + i));
+        derived->battleStats[i] = (s16)(derived->battleStats[i] + inventoryEquipmentEffect(character, 0x10 + i));
         if (derived->battleStats[i] > 999) derived->battleStats[i] = 999;
     }
 }
@@ -1389,7 +1395,7 @@ extern const f32 lbl_8034C140, lbl_8034C144, lbl_8034C148, lbl_8034C14C, lbl_803
 /* NON_MATCHING: characterSetExperienceAndLevelUp - Typed progression arrays change conversion scheduling and loop lowering. */
 s32 characterSetExperienceAndLevelUp(s32 index, u32 experience)
 {
-    E4C70Character *character = &lbl_8030B7F4.characters[index];
+    CharacterRecord *character = &gameState.characters[index];
     characterDerivedStats *derived = &lbl_8030B4D4.characters[index];
     const characterInitialData *base = &lbl_802C4860[index];
     u32 previousExperience = character->experience;
@@ -1428,23 +1434,23 @@ s32 characterSetExperienceAndLevelUp(s32 index, u32 experience)
             character->mpGrowth = character->mpGrowth + base->mpGrowth;
             mp = (s8)character->mpGrowth;
             if (mp > 99) { mp = 99; character->mpGrowth = 99.0f; }
-            character->currentMP = (s8)((u8)character->currentMP + (u32)(s32)(s8)(mp - (u8)character->maximumMP));
-            character->maximumMP = mp;
-            if (character->currentMP > character->maximumMP) character->currentMP = character->maximumMP;
+            character->currentMp = (s8)((u8)character->currentMp + (u32)(s32)(s8)(mp - (u8)character->maximumMp));
+            character->maximumMp = mp;
+            if (character->currentMp > character->maximumMp) character->currentMp = character->maximumMp;
             {
                 f32 random = lbl_8034C148 * (f32)rand();
                 f32 result = (f32)character->stats[2] * random;
                 result = result * lbl_8034C154;
                 hp = (s32)((u32)(s32)result + (u32)(s32)base->hpGrowth);
             }
-            character->maximum = (s16)((u32)(s32)character->maximum + (u32)hp);
-            if (character->maximum > 9999) {
-                hp = (s32)((u32)hp - (u32)(character->maximum - 9999));
-                character->maximum = 9999;
+            character->maximumHp = (s16)((u32)(s32)character->maximumHp + (u32)hp);
+            if (character->maximumHp > 9999) {
+                hp = (s32)((u32)hp - (u32)(character->maximumHp - 9999));
+                character->maximumHp = 9999;
             }
-            character->current = (s16)((u32)(s32)character->current + (u32)hp);
+            character->currentHp = (s16)((u32)(s32)character->currentHp + (u32)hp);
             character->stat1E = lbl_802C9184[index][level * 2 + 1];
-            character->stat1C = lbl_802C9184[index][level * 2];
+            character->spiritGain = lbl_802C9184[index][level * 2];
         }
     }
     character->level = (s8)level;
@@ -1460,38 +1466,38 @@ extern const u32 lbl_802D4638[6][7];
 /* NON_MATCHING: partyAddMember - pass 1: typed party/template arrays and structured progression loops change pointer induction. */
 BOOL partyAddMember(s32 index)
 {
-    E4C70Character *character = &lbl_8030B7F4.characters[index];
+    CharacterRecord *character = &gameState.characters[index];
     s32 i, j;
-    e4c70Flag((u32)index + 0x408U, 1);
-    e4c70Flag((u32)index + 0x402U, 1);
-    inventoryAddItemToGroup0(character->equipment0);
-    if (character->equipment1 != -1) inventoryAddItemToGroup1(character->equipment1);
-    if (character->equipment2 != -1) inventoryAddItemToGroup2(character->equipment2);
+    inventoryFlag((u32)index + 0x408U, 1);
+    inventoryFlag((u32)index + 0x402U, 1);
+    inventoryAddItemToGroup0(character->weaponId);
+    if (character->armorId != -1) inventoryAddItemToGroup1(character->armorId);
+    if (character->accessoryId != -1) inventoryAddItemToGroup2(character->accessoryId);
     if (partyInsertCharacter(index)) {
-        if (index == 2) lbl_8030B7F4.flagsB50 |= 4;
+        if (index == 2) gameState.flagsB50 |= 4;
         if (index == 5 && lbl_80311AC0.variant == 0x11) {
             for (i = 3; i <= 5; ++i) {
-                E4C70Character *other = &lbl_8030B7F4.characters[i];
+                CharacterRecord *other = &gameState.characters[i];
                 characterSetExperienceAndLevelUp(i, other->experience + lbl_802D4638[i - 3][0]);
                 for (j = 0; j < 6; ++j) characterSetSkillExperience(i, j, (s32)((u32)other->skillExperience[j] + lbl_802D4638[i - 3][j + 1]));
             }
             for (i = 3; i <= 5; ++i) {
-                lbl_8030B7F4.characters[i].current = lbl_8030B7F4.characters[i].maximum;
-                lbl_8030B7F4.characters[i].currentMP = lbl_8030B7F4.characters[i].maximumMP;
+                gameState.characters[i].currentHp = gameState.characters[i].maximumHp;
+                gameState.characters[i].currentMp = gameState.characters[i].maximumMp;
             }
         }
         partyRecalcDerivedStats();
         return 1;
     }
-    inventoryRemoveGroup0Item(character->equipment0);
+    inventoryRemoveGroup0Item(character->weaponId);
     return 0;
 }
 
 /* NON_MATCHING: partyMergeBackup - pass 1: typed inventory/party loops replace eight duplicated inventory transfers and unrolled sorting. */
 void partyMergeBackup(void)
 {
-    E4C70Party *active = e4c70Active();
-    E4C70Party *backup = &lbl_8030B7F4.backup;
+    PartyRecord *active = inventoryActive();
+    PartyRecord *backup = &gameState.backup;
     s32 group, i, j;
     active->money += backup->money;
     active->count = (u8)(active->count + backup->count);
@@ -1499,17 +1505,17 @@ void partyMergeBackup(void)
     active->value1E = (s16)(active->value1E + backup->value1E);
     active->value28 += backup->value28;
     for (group = 0; group < 8; ++group) {
-        E4C70InventoryEntry *entries;
+        InventoryEntry *entries;
         s32 capacity;
         switch (group) {
-        case 0: entries = backup->inventory.groups.inventory0; capacity = 80; break;
-        case 1: entries = backup->inventory.groups.inventory1; capacity = 80; break;
-        case 2: entries = backup->inventory.groups.inventory2; capacity = 80; break;
-        case 3: entries = backup->inventory.groups.inventory3; capacity = 80; break;
-        case 4: entries = backup->inventory.groups.inventory4; capacity = 80; break;
-        case 5: entries = backup->inventory.groups.inventory5; capacity = 40; break;
-        case 6: entries = backup->inventory.groups.inventory6; capacity = 40; break;
-        case 7: entries = backup->inventory.groups.inventory7; capacity = 30; break;
+        case 0: entries = backup->inventory.groups.weapons; capacity = 80; break;
+        case 1: entries = backup->inventory.groups.armor; capacity = 80; break;
+        case 2: entries = backup->inventory.groups.accessories; capacity = 80; break;
+        case 3: entries = backup->inventory.groups.items; capacity = 80; break;
+        case 4: entries = backup->inventory.groups.keyItems; capacity = 80; break;
+        case 5: entries = backup->inventory.groups.shipWeapons; capacity = 40; break;
+        case 6: entries = backup->inventory.groups.shipAccessories; capacity = 40; break;
+        case 7: entries = backup->inventory.groups.shipItems; capacity = 30; break;
         }
         for (i = 0; i < capacity; ++i) {
             s16 item = entries[i].item;
@@ -1522,9 +1528,9 @@ void partyMergeBackup(void)
         if (member != -1) {
             for (j = 0; j < 4; ++j) {
                 if (active->members[j] == -1) {
-                    if (member == 2) lbl_8030B7F4.flagsB50 |= 4;
+                    if (member == 2) gameState.flagsB50 |= 4;
                     active->members[j] = member;
-                    e4c70Flag((u32)(s32)member + 0x408U, 1);
+                    inventoryFlag((u32)(s32)member + 0x408U, 1);
                     lbl_8030B4D4.partyCount = (s8)((u8)lbl_8030B4D4.partyCount + 1U);
                     break;
                 }
@@ -1542,8 +1548,8 @@ void partyMergeBackup(void)
 /* NON_MATCHING: partySwapActiveWithBackup - pass 1: typed party copying and flag loops replace unrolled member masks and byte copies. */
 void partySwapActiveWithBackup(void)
 {
-    E4C70Party *active = e4c70Active();
-    E4C70Party *backup = &lbl_8030B7F4.backup;
+    PartyRecord *active = inventoryActive();
+    PartyRecord *backup = &gameState.backup;
     s32 i;
     backup->kind = active->kind;
     backup->stage = active->stage;
@@ -1552,22 +1558,22 @@ void partySwapActiveWithBackup(void)
     for (i = 0; i < 17; ++i) backup->name[i] = active->name[i];
     backup->value20 = active->value20;
     for (i = 0; i < 4; ++i) if (active->members[i] != -1) {
-        e4c70Flag((u32)(s32)active->members[i] + 0x408U, 0);
-        if (active->members[i] == 2) lbl_8030B7F4.flagsB50 &= ~4U;
+        inventoryFlag((u32)(s32)active->members[i] + 0x408U, 0);
+        if (active->members[i] == 2) gameState.flagsB50 &= ~4U;
     }
     memSwapWords(active, backup, 0x82C);
     lbl_8030B4D4.partyCount = 0;
     for (i = 0; i < 4; ++i) if (active->members[i] != -1) {
         lbl_8030B4D4.partyCount = (s8)((u8)lbl_8030B4D4.partyCount + 1U);
-        e4c70Flag((u32)(s32)active->members[i] + 0x408U, 1);
-        if (active->members[i] == 2) lbl_8030B7F4.flagsB50 |= 4;
+        inventoryFlag((u32)(s32)active->members[i] + 0x408U, 1);
+        if (active->members[i] == 2) gameState.flagsB50 |= 4;
     }
     partyRecalcDerivedStats();
 }
 
 void characterEvolveWeapon(s32 item);
 
-static u32 e4c70WordShift(u32 value, u32 amount)
+static u32 inventoryWordShift(u32 value, u32 amount)
 {
     return (amount & 32) ? 0 : value << (amount & 31);
 }
@@ -1585,11 +1591,11 @@ s32 itemGetEquipAvailability(s32 index, s32 itemWord)
     case 1: case 2:
         {
             s8 allowed = group == 1 ? lbl_802C6190[(s16)(itemWord - 0x50)].owner : lbl_802C6E10[(s16)(itemWord - 0xA0)].owner;
-            if (!(e4c70WordShift(1, 5U - (u32)index) & (u32)(s32)allowed)) return 0;
+            if (!(inventoryWordShift(1, 5U - (u32)index) & (u32)(s32)allowed)) return 0;
             for (i = 0; i < 4; ++i) {
-                s8 member = lbl_8030B7F4.party[i];
-                E4C70Character *character = &lbl_8030B7F4.characters[member];
-                s16 equipped = group == 1 ? character->equipment1 : character->equipment2;
+                s8 member = gameState.party[i];
+                CharacterRecord *character = &gameState.characters[member];
+                s16 equipped = group == 1 ? character->armorId : character->accessoryId;
                 if (item == equipped && index != member) {
                     count = (s32)((u32)count - 1U);
                     if ((s8)count <= 0) return 1;
@@ -1599,22 +1605,22 @@ s32 itemGetEquipAvailability(s32 index, s32 itemWord)
         }
     case 5:
         {
-            const E4C70Item24B *record;
-            if (lbl_8030B7F4.vehicleKind == -1) return 0;
+            const ShipWeaponRecord *record;
+            if (gameState.ship.id == -1) return 0;
             record = &lbl_802D7E4C[(s16)(itemWord - 0x190)];
-            if (!(e4c70WordShift(1, 5U - (u32)(s32)lbl_8030B7F4.vehicleKind) & (u32)(s32)record->owner)) return 0;
+            if (!(inventoryWordShift(1, 5U - (u32)(s32)gameState.ship.id) & (u32)(s32)record->owner)) return 0;
             if (index == 4) return record->kind == 3 ? 1 : 0;
             if (record->kind == 3) return 0;
-            for (i = 0; i < 5; ++i) if (lbl_8030B7F4.vehicleEquipment0[i] == item && index != i) {
+            for (i = 0; i < 5; ++i) if (gameState.ship.cannons[i] == item && index != i) {
                 count = (s32)((u32)count - 1U);
                 if ((s8)count <= 0) return 1;
             }
             return 2;
         }
     case 6:
-        if (lbl_8030B7F4.vehicleKind == -1) return 0;
-        if (!(e4c70WordShift(1, 5U - (u32)(s32)lbl_8030B7F4.vehicleKind) & (u32)(s32)lbl_802D83EC[(s16)(itemWord - 0x1B8)].owner)) return 0;
-        for (i = 0; i < 3; ++i) if (lbl_8030B7F4.vehicleEquipment1[i] == item && index != i) {
+        if (gameState.ship.id == -1) return 0;
+        if (!(inventoryWordShift(1, 5U - (u32)(s32)gameState.ship.id) & (u32)(s32)lbl_802D83EC[(s16)(itemWord - 0x1B8)].owner)) return 0;
+        for (i = 0; i < 3; ++i) if (gameState.ship.accessories[i] == item && index != i) {
             count = (s32)((u32)count - 1U);
             if ((s8)count <= 0) return 1;
         }
@@ -1664,7 +1670,7 @@ typedef struct playerRankProgress {
     u8 override69; u8 reserved6A[2]; u8 achievement6C; s8 achievement6D;
 } playerRankProgress;
 extern playerRankProgress lbl_80310A1C;
-static void e4c70MenuClear(menuItemList *menu, BOOL keys)
+static void inventoryMenuClear(menuItemList *menu, BOOL keys)
 {
     s32 i;
     for (i = 0; i < 6; ++i) {
@@ -1675,17 +1681,17 @@ static void e4c70MenuClear(menuItemList *menu, BOOL keys)
         menu->rows[i].text = 0;
     }
 }
-static void e4c70MenuSort(menuItemList *menu)
+static void inventoryMenuSort(menuItemList *menu)
 {
     qsort(menu->rows, 6, 0x14, (s32 (*)(const void *, const void *))sortRecordCompareByKey);
 }
 
 /* NON_MATCHING: menuFillEquipmentItemPage - pass 1: typed menu rows and structured eligibility scan change page-count and equipment dispatch registers. */
-void menuFillEquipmentItemPage(menuItemList *menu, const E4C70InventoryEntry *entries, s32 capacity, s32 type)
+void menuFillEquipmentItemPage(menuItemList *menu, const InventoryEntry *entries, s32 capacity, s32 type)
 {
     s32 i, total = 0, emitted = 0;
     s32 index = menu->subjectIndex;
-    E4C70Character *character = &lbl_8030B7F4.characters[index];
+    CharacterRecord *character = &gameState.characters[index];
     for (i = 0; i < capacity; ++i) {
         s16 item = entries[i].item;
         if (item != -1 && itemGetEquipAvailability(index, item) == 2) {
@@ -1697,11 +1703,11 @@ void menuFillEquipmentItemPage(menuItemList *menu, const E4C70InventoryEntry *en
                 row->data = itemGetName(item);
                 row->text = itemGetHelpText(item);
                 switch (type) {
-                case 1: if (item == character->equipment0) row->count = -1; row->owner = lbl_802C5790[item].owner; break;
-                case 2: if (item == character->equipment1) row->count = -1; break;
-                case 3: if (item == character->equipment2) row->count = -1; break;
-                case 6: if (item == lbl_8030B7F4.vehicleEquipment0[index]) row->count = -1; break;
-                case 7: if (item == lbl_8030B7F4.vehicleEquipment1[index]) row->count = -1; break;
+                case 1: if (item == character->weaponId) row->count = -1; row->owner = lbl_802C5790[item].owner; break;
+                case 2: if (item == character->armorId) row->count = -1; break;
+                case 3: if (item == character->accessoryId) row->count = -1; break;
+                case 6: if (item == gameState.ship.cannons[index]) row->count = -1; break;
+                case 7: if (item == gameState.ship.accessories[index]) row->count = -1; break;
                 }
             }
             ++total;
@@ -1713,17 +1719,17 @@ void menuFillEquipmentItemPage(menuItemList *menu, const E4C70InventoryEntry *en
 /* NON_MATCHING: menuBuildEquipmentItemList - pass 1: typed inventory selection and shared menu reset/search replace five repeated category paths. */
 void menuBuildEquipmentItemList(menuItemList *menu)
 {
-    E4C70InventoryEntry *entries;
+    InventoryEntry *entries;
     s32 capacity, i;
     s32 type = menu->category;
     menu->listMode = 0;
-    e4c70MenuClear(menu, 0);
+    inventoryMenuClear(menu, 0);
     switch (type) {
-    case 1: entries = lbl_8030B7F4.inventory.groups.inventory0; capacity = 80; break;
-    case 2: entries = lbl_8030B7F4.inventory.groups.inventory1; capacity = 80; break;
-    case 3: entries = lbl_8030B7F4.inventory.groups.inventory2; capacity = 80; break;
-    case 6: entries = lbl_8030B7F4.inventory.groups.inventory5; capacity = 40; break;
-    case 7: entries = lbl_8030B7F4.inventory.groups.inventory6; capacity = 40; break;
+    case 1: entries = gameState.inventory.groups.weapons; capacity = 80; break;
+    case 2: entries = gameState.inventory.groups.armor; capacity = 80; break;
+    case 3: entries = gameState.inventory.groups.accessories; capacity = 80; break;
+    case 6: entries = gameState.inventory.groups.shipWeapons; capacity = 40; break;
+    case 7: entries = gameState.inventory.groups.shipAccessories; capacity = 40; break;
     default: return;
     }
     for (i = 0; i < capacity; ++i) if (entries[i].item != -1 && itemGetEquipAvailability(menu->subjectIndex, entries[i].item) == 2) break;
@@ -1732,7 +1738,7 @@ void menuBuildEquipmentItemList(menuItemList *menu)
 }
 
 /* NON_MATCHING: menuFillInventoryPageRows - pass 1: typed menu/item records and counted party scan replace byte-pointer category lowering. */
-void menuFillInventoryPageRows(menuItemList *menu, const E4C70InventoryEntry *entries, s32 capacity, s32 type)
+void menuFillInventoryPageRows(menuItemList *menu, const InventoryEntry *entries, s32 capacity, s32 type)
 {
     s32 i, total = 0, emitted = 0, j;
     for (i = 0; i < capacity; ++i) {
@@ -1747,7 +1753,7 @@ void menuFillInventoryPageRows(menuItemList *menu, const E4C70InventoryEntry *en
                 case 0:
                     {
                         s16 offset = (s16)(item - 0xF0);
-                        const E4C70Item24A *record = &lbl_802C7C34[offset];
+                        const UsableItemRecord *record = &lbl_802C7C34[offset];
                         row->data = record;
                         row->text = (void *)lbl_802F6DD0[offset];
                         row->owner = -1;
@@ -1755,7 +1761,7 @@ void menuFillInventoryPageRows(menuItemList *menu, const E4C70InventoryEntry *en
                         row->effect = record->effect;
                         if (record->flags & 4) {
                             if (record->effect == 0x35 || record->effect == 0x4B || record->effect == 0x4C) {
-                                for (j = 0; j < 4; ++j) if (lbl_8030B7F4.party[j] == 2) { row->enabled = 1; break; }
+                                for (j = 0; j < 4; ++j) if (gameState.party[j] == 2) { row->enabled = 1; break; }
                             } else row->enabled = 1;
                         }
                     }
@@ -1767,9 +1773,9 @@ void menuFillInventoryPageRows(menuItemList *menu, const E4C70InventoryEntry *en
                         row->text = itemGetHelpText(item);
                         row->magnitude = 0xF0;
                         if (group == 7) {
-                            const E4C70Item24C *record = &lbl_802D8A2C[(s16)(item - 0x1E0)];
+                            const ShipItemRecord *record = &lbl_802D8A2C[(s16)(item - 0x1E0)];
                             row->effect = record->effect;
-                            if ((record->flags & 4) && lbl_8030B7F4.vehicleKind != -1 &&
+                            if ((record->flags & 4) && gameState.ship.id != -1 &&
                                 (lbl_80310A1C.mode < 0 || lbl_80310A1C.mode > 4) && lbl_80310A1C.mode != 12) row->enabled = 1;
                         }
                     }
@@ -1792,18 +1798,18 @@ void menuFillInventoryPageRows(menuItemList *menu, const E4C70InventoryEntry *en
 /* NON_MATCHING: menuBuildLearnedSpellList - pass 1: typed spell/menu arrays and shared learned-bit test replace unrolled eligibility scans. */
 void menuBuildLearnedSpellList(menuItemList *menu)
 {
-    E4C70Character *character = &lbl_8030B7F4.characters[menu->subjectIndex];
+    CharacterRecord *character = &gameState.characters[menu->subjectIndex];
     s32 i, emitted = 0;
     s32 type = menu->category;
     menu->listMode = 0;
-    e4c70MenuClear(menu, 1);
+    inventoryMenuClear(menu, 1);
     for (i = 0; i < 36; ++i) if (characterHasLearnedSkill(character, (s8)i) && type == lbl_802C4BF0[i].owner) break;
     if (i == 36) { menu->category = -1; menu->pageCount = 0; return; }
     for (i = 0; i < 36; ++i) {
         const characterAbilityRecord *spell = &lbl_802C4BF0[i];
         if (characterHasLearnedSkill(character, (s8)i) && spell->owner == type) {
             menuItemRow *row = &menu->rows[emitted++];
-            row->enabled = (spell->flags & 4) && character->currentMP > 0 ? 1 : 0;
+            row->enabled = (spell->flags & 4) && character->currentMp > 0 ? 1 : 0;
             row->item = (s16)i;
             row->count = -2;
             row->magnitude = spell->magnitude;
@@ -1813,19 +1819,19 @@ void menuBuildLearnedSpellList(menuItemList *menu)
             row->text = lbl_802F6918[i];
         }
     }
-    e4c70MenuSort(menu);
+    inventoryMenuSort(menu);
 }
 
 /* NON_MATCHING: menuBuildSpecialAbilityList - pass 1: typed spell/menu records, learned tests and structured selection change register lifetimes. */
 void menuBuildSpecialAbilityList(menuItemList *menu)
 {
-    E4C70Character *character = &lbl_8030B7F4.characters[menu->subjectIndex];
+    CharacterRecord *character = &gameState.characters[menu->subjectIndex];
     s32 start, end, i, emitted = 0;
     menu->listMode = 1;
     menu->nextUnlockRow = -1;
-    e4c70MenuClear(menu, 1);
+    inventoryMenuClear(menu, 1);
     if (menu->category == 0) { start = 36; end = 59; }
-    else if (menu->category == 1 && (character->learned[7] & 0x30)) { start = 60; end = 61; }
+    else if (menu->category == 1 && (character->learnedSkillBits[7] & 0x30)) { start = 60; end = 61; }
     else { menu->category = -1; return; }
     for (i = start; i <= end; ++i) {
         const characterAbilityRecord *spell = &lbl_802C4BF0[i];
@@ -1843,7 +1849,7 @@ void menuBuildSpecialAbilityList(menuItemList *menu)
             }
         }
     }
-    e4c70MenuSort(menu);
+    inventoryMenuSort(menu);
     menu->unlockCost = 99;
     for (i = 0; i < 6; ++i) {
         menuItemRow *row = &menu->rows[i];
@@ -1862,15 +1868,15 @@ void spellApplyHeal(s32 source, s32 target, s32 spellIndex)
     const characterAbilityRecord *spell = &lbl_802C4BF0[spellIndex];
     if (target == 6) {
         if ((u8)spell->effect == 0x1F) {
-            lbl_8030B7F4.vehicleCurrent = (s32)((u32)lbl_8030B7F4.vehicleCurrent + (u32)(spell->shipHealAmount * 10));
-            if (lbl_8030B7F4.vehicleCurrent > lbl_8030B4D4.shipMaximumHp) lbl_8030B7F4.vehicleCurrent = lbl_8030B4D4.shipMaximumHp;
-        } else lbl_8030B7F4.vehicleCurrent = lbl_8030B4D4.shipMaximumHp;
+            gameState.ship.currentHp = (s32)((u32)gameState.ship.currentHp + (u32)(spell->shipHealAmount * 10));
+            if (gameState.ship.currentHp > lbl_8030B4D4.shipMaximumHp) gameState.ship.currentHp = lbl_8030B4D4.shipMaximumHp;
+        } else gameState.ship.currentHp = lbl_8030B4D4.shipMaximumHp;
     } else {
-        E4C70Character *character = &lbl_8030B7F4.characters[target];
+        CharacterRecord *character = &gameState.characters[target];
         if ((u8)spell->effect == 0x1F) {
-            character->current = (s16)(character->current + spell->healAmount);
-            if (character->current > character->maximum) character->current = character->maximum;
-        } else character->current = character->maximum;
+            character->currentHp = (s16)(character->currentHp + spell->healAmount);
+            if (character->currentHp > character->maximumHp) character->currentHp = character->maximumHp;
+        } else character->currentHp = character->maximumHp;
     }
 }
 #pragma dont_inline reset
@@ -1878,17 +1884,17 @@ void spellApplyHeal(s32 source, s32 target, s32 spellIndex)
 /* NON_MATCHING: menuBuildInventoryItemList - pass 1: typed inventory selection replaces six unrolled ten-entry existence scans. */
 void menuBuildInventoryItemList(menuItemList *menu)
 {
-    E4C70InventoryEntry *entries;
+    InventoryEntry *entries;
     s32 capacity, i, type = menu->category;
     menu->listMode = 0;
-    e4c70MenuClear(menu, 0);
+    inventoryMenuClear(menu, 0);
     switch (type) {
-    case 0: entries = lbl_8030B7F4.inventory.groups.inventory3; capacity = 80; break;
-    case 1: entries = lbl_8030B7F4.inventory.groups.inventory0; capacity = 80; break;
-    case 2: entries = lbl_8030B7F4.inventory.groups.inventory1; capacity = 80; break;
-    case 3: entries = lbl_8030B7F4.inventory.groups.inventory2; capacity = 80; break;
-    case 4: entries = &lbl_8030B7F4.inventory.entries[400]; capacity = 110; break;
-    case 5: entries = lbl_8030B7F4.inventory.groups.inventory4; capacity = 80; break;
+    case 0: entries = gameState.inventory.groups.items; capacity = 80; break;
+    case 1: entries = gameState.inventory.groups.weapons; capacity = 80; break;
+    case 2: entries = gameState.inventory.groups.armor; capacity = 80; break;
+    case 3: entries = gameState.inventory.groups.accessories; capacity = 80; break;
+    case 4: entries = &gameState.inventory.entries[400]; capacity = 110; break;
+    case 5: entries = gameState.inventory.groups.keyItems; capacity = 80; break;
     default: return;
     }
     for (i = 0; i < capacity; ++i) if (entries[i].item != -1) break;
@@ -1897,7 +1903,7 @@ void menuBuildInventoryItemList(menuItemList *menu)
 }
 
 extern void shipRecalcStats(void);
-static void e4c70Consume(s16 item, s8 chance)
+static void inventoryConsume(s16 item, s8 chance)
 {
     /* rand is exactly 0..32767; constant divisor 100 cannot overflow. */
     if (chance != 0 && chance > rand() % 100) inventoryRemoveItem(item);
@@ -1910,18 +1916,18 @@ BOOL itemApplyShipConsumableEffect(s32 itemWord, s16 effect)
     s16 item = (s16)itemWord;
     switch (effect) {
     case 0x64:
-        lbl_8030B7F4.vehicleCurrent = (s32)((u32)lbl_8030B7F4.vehicleCurrent + (u32)(lbl_802D8A2C[itemWord - 0x1E0].amount * 10));
-        if (lbl_8030B7F4.vehicleCurrent > lbl_8030B4D4.shipMaximumHp) lbl_8030B7F4.vehicleCurrent = lbl_8030B4D4.shipMaximumHp;
-        if (item >= 0x1E0 && item <= 0x1FD) e4c70Consume(item, lbl_802D8A2C[item - 0x1E0].consume);
+        gameState.ship.currentHp = (s32)((u32)gameState.ship.currentHp + (u32)(lbl_802D8A2C[itemWord - 0x1E0].amount * 10));
+        if (gameState.ship.currentHp > lbl_8030B4D4.shipMaximumHp) gameState.ship.currentHp = lbl_8030B4D4.shipMaximumHp;
+        if (item >= 0x1E0 && item <= 0x1FD) inventoryConsume(item, lbl_802D8A2C[item - 0x1E0].consume);
         break;
     case 0x65:
-        lbl_8030B7F4.vehicleCurrent = lbl_8030B4D4.shipMaximumHp;
-        if (item >= 0x1E0 && item <= 0x1FD) e4c70Consume(item, lbl_802D8A2C[item - 0x1E0].consume);
+        gameState.ship.currentHp = lbl_8030B4D4.shipMaximumHp;
+        if (item >= 0x1E0 && item <= 0x1FD) inventoryConsume(item, lbl_802D8A2C[item - 0x1E0].consume);
         break;
     case 0x73:
-        lbl_8030B7F4.vehicleUpgrade = (u8)(lbl_8030B7F4.vehicleUpgrade + 1U);
+        gameState.ship.level = (u8)((u8)gameState.ship.level + 1U);
         shipRecalcStats();
-        if (item >= 0x1E0 && item <= 0x1FD) e4c70Consume(item, lbl_802D8A2C[item - 0x1E0].consume);
+        if (item >= 0x1E0 && item <= 0x1FD) inventoryConsume(item, lbl_802D8A2C[item - 0x1E0].consume);
         break;
     }
     partyRecalcDerivedStats();
@@ -1929,24 +1935,24 @@ BOOL itemApplyShipConsumableEffect(s32 itemWord, s16 effect)
 }
 #pragma dont_inline reset
 
-static void e4c70Restore(E4C70Character *character, const E4C70Item24A *record, BOOL hp, BOOL mp)
+static void inventoryRestore(CharacterRecord *character, const UsableItemRecord *record, BOOL hp, BOOL mp)
 {
     if (hp) {
         switch (record->effect) {
         case 0x32: case 0x1F:
-            character->current = (s16)(character->current + record->amount);
-            if (character->current > character->maximum) character->current = character->maximum;
+            character->currentHp = (s16)(character->currentHp + record->amount);
+            if (character->currentHp > character->maximumHp) character->currentHp = character->maximumHp;
             break;
-        case 0x33: case 0x20: character->current = character->maximum; break;
+        case 0x33: case 0x20: character->currentHp = character->maximumHp; break;
         }
     }
     if (mp) {
         switch (record->effect) {
         case 0x32: case 0x30:
-            character->currentMP = (s8)((u8)character->currentMP + record->amount);
-            if (character->currentMP > character->maximumMP) character->currentMP = character->maximumMP;
+            character->currentMp = (s8)((u8)character->currentMp + record->amount);
+            if (character->currentMp > character->maximumMp) character->currentMp = character->maximumMp;
             break;
-        case 0x33: case 0x31: character->currentMP = character->maximumMP; break;
+        case 0x33: case 0x31: character->currentMp = character->maximumMp; break;
         }
     }
 }
@@ -1954,9 +1960,9 @@ static void e4c70Restore(E4C70Character *character, const E4C70Item24A *record, 
 /* NON_MATCHING: itemApplyConsumableEffect - pass 1: typed consumable records and shared restore/consume helpers replace duplicated switch bodies. */
 BOOL itemApplyConsumableEffect(s32 index, s32 itemWord, s8 effect)
 {
-    const E4C70Item24A *record = &lbl_802C7C34[itemWord - 0xF0];
-    E4C70Character *character = &lbl_8030B7F4.characters[index];
-    E4C70Party *party = e4c70Active();
+    const UsableItemRecord *record = &lbl_802C7C34[itemWord - 0xF0];
+    CharacterRecord *character = &gameState.characters[index];
+    PartyRecord *party = inventoryActive();
     s16 item = (s16)itemWord;
     s32 i;
     switch (effect) {
@@ -1964,9 +1970,9 @@ BOOL itemApplyConsumableEffect(s32 index, s32 itemWord, s8 effect)
         {
             BOOL hp = effect == 0x1F || effect == 0x20 || effect == 0x32 || effect == 0x33;
             BOOL mp = effect == 0x30 || effect == 0x31 || effect == 0x32 || effect == 0x33;
-            if (record->magnitude == 1) e4c70Restore(character, record, hp, mp);
-            else for (i = 0; i < 4; ++i) if (lbl_8030B7F4.party[i] != -1)
-                e4c70Restore(&lbl_8030B7F4.characters[lbl_8030B7F4.party[i]], record, hp, mp);
+            if (record->magnitude == 1) inventoryRestore(character, record, hp, mp);
+            else for (i = 0; i < 4; ++i) if (gameState.party[i] != -1)
+                inventoryRestore(&gameState.characters[gameState.party[i]], record, hp, mp);
         }
         break;
     case 0x36: case 0x37: case 0x38: case 0x39: case 0x3A:
@@ -1975,26 +1981,26 @@ BOOL itemApplyConsumableEffect(s32 index, s32 itemWord, s8 effect)
         if (character->stats[i] > 999) character->stats[i] = 999;
         break;
     case 0x3B:
-        character->maximum = (s16)(character->maximum + record->amount);
-        if (character->maximum > 9999) character->maximum = 9999;
+        character->maximumHp = (s16)(character->maximumHp + record->amount);
+        if (character->maximumHp > 9999) character->maximumHp = 9999;
         break;
     case 0x3C:
-        character->maximumMP = (s8)((u8)character->maximumMP + record->amount);
+        character->maximumMp = (s8)((u8)character->maximumMp + record->amount);
         character->mpGrowth = character->mpGrowth + (f32)record->amount;
-        if (character->maximumMP > 99) { character->maximumMP = 99; character->mpGrowth = 99.0f; }
+        if (character->maximumMp > 99) { character->maximumMp = 99; character->mpGrowth = 99.0f; }
         break;
     case 0x35:
         party->progress = (s8)((u8)party->progress + 1U);
-        if (item >= 0xF0 && item < 0x140) e4c70Consume(item, lbl_802C7C34[item - 0xF0].consume);
+        if (item >= 0xF0 && item < 0x140) inventoryConsume(item, lbl_802C7C34[item - 0xF0].consume);
         characterEvolveWeapon(0x103);
-        lbl_8030B7F4.eventB4C = 1;
+        gameState.eventB4C = 1;
         partyRecalcDerivedStats();
         return 1;
     case 0x4B:
         party->stage = (s8)((u8)party->stage + 1U);
-        if (item >= 0xF0 && item < 0x140) e4c70Consume(item, lbl_802C7C34[item - 0xF0].consume);
+        if (item >= 0xF0 && item < 0x140) inventoryConsume(item, lbl_802C7C34[item - 0xF0].consume);
         characterEvolveWeapon(0x121);
-        lbl_8030B7F4.eventB4C = 2;
+        gameState.eventB4C = 2;
         partyRecalcDerivedStats();
         return 1;
     case 0x4C:
@@ -2005,15 +2011,15 @@ BOOL itemApplyConsumableEffect(s32 index, s32 itemWord, s8 effect)
             for (i = 0; i < count; ++i) inventoryAddItemToGroup(0x121, 3);
             party->progress = party->stage = 0;
             party->kind = 0x20;
-            inventoryRemoveGroup0Item(lbl_8030B7F4.characters[2].equipment0);
+            inventoryRemoveGroup0Item(gameState.characters[2].weaponId);
             inventoryAddItemToGroup0(0x20);
-            lbl_8030B7F4.characters[2].equipment0 = 0x20;
-            lbl_8030B7F4.eventB4C = 3;
+            gameState.characters[2].weaponId = 0x20;
+            gameState.eventB4C = 3;
         }
         break;
     default: return 0;
     }
-    if (item >= 0xF0 && item < 0x140) e4c70Consume(item, lbl_802C7C34[item - 0xF0].consume);
+    if (item >= 0xF0 && item < 0x140) inventoryConsume(item, lbl_802C7C34[item - 0xF0].consume);
     partyRecalcDerivedStats();
     return 1;
 }
@@ -2024,9 +2030,9 @@ BOOL applySpellOrItem(s32 source, s32 target, s32 type, s32 item, s32 single)
     s32 i;
     switch (type) {
     case 0:
-        lbl_8030B7F4.characters[source].currentMP = (s8)((u8)lbl_8030B7F4.characters[source].currentMP - 1U);
+        gameState.characters[source].currentMp = (s8)((u8)gameState.characters[source].currentMp - 1U);
         if (single == 1) spellApplyHeal(source, target, item);
-        else for (i = 0; i < 4; ++i) if (lbl_8030B7F4.party[i] != -1) spellApplyHeal(source, lbl_8030B7F4.party[i], item);
+        else for (i = 0; i < 4; ++i) if (gameState.party[i] != -1) spellApplyHeal(source, gameState.party[i], item);
         break;
     case 1: itemApplyConsumableEffect(target, item, lbl_802C7C34[item - 0xF0].effect); break;
     case 5: itemApplyShipConsumableEffect(item, lbl_802D8A2C[item - 0x1E0].effect); break;
@@ -2047,8 +2053,8 @@ void partyInitNewGameState(void)
     lbl_803474D8 = &lbl_80313B20;
     memFree(data);
     for (i = 0; i < 6; ++i) characterInitFromTemplate(i);
-    partyResetData(e4c70Active());
-    partyResetData(&lbl_8030B7F4.backup);
+    partyResetData(inventoryActive());
+    partyResetData(&gameState.backup);
     shipResetData();
     partyRecalcDerivedStats();
     shipRecalcStats();
@@ -2057,42 +2063,42 @@ void partyInitNewGameState(void)
 /* NON_MATCHING: characterEvolveWeapon - pass 1: typed upgrade records and structured paths change base adjustment and branch sharing. */
 void characterEvolveWeapon(s32 item)
 {
-    E4C70Party *party = e4c70Active();
+    PartyRecord *party = inventoryActive();
     u8 previousWeapon = party->kind;
     s32 nextWeapon = -1;
     const characterWeaponEvolution *upgrade;
-    lbl_8030B7F4.transition = 0;
+    gameState.transition = 0;
     if (party->stage >= 3 && party->progress >= 30) {
-        lbl_8030B7F4.transition = 2; nextWeapon = 0x2F;
+        gameState.transition = 2; nextWeapon = 0x2F;
     } else if (item == 0x103) {
         upgrade = &lbl_802C9628[(s32)previousWeapon - 0x20];
         if (upgrade->requiredProgress <= party->progress && upgrade->nextWeapon != -1) {
-            lbl_8030B7F4.transition = 1; nextWeapon = upgrade->nextWeapon + 0x20;
+            gameState.transition = 1; nextWeapon = upgrade->nextWeapon + 0x20;
         }
     } else {
         upgrade = &lbl_802C9628[(s32)previousWeapon - 0x20];
-        if (upgrade->alternateWeapon != -1) { lbl_8030B7F4.transition = 1; nextWeapon = upgrade->alternateWeapon + 0x20; }
+        if (upgrade->alternateWeapon != -1) { gameState.transition = 1; nextWeapon = upgrade->alternateWeapon + 0x20; }
     }
     if (nextWeapon != -1) {
         party->kind = (u8)nextWeapon;
         inventoryRemoveGroup0Item((s16)previousWeapon);
         inventoryAddItemToGroup0((s16)nextWeapon);
-        lbl_8030B7F4.characters[2].equipment0 = (s16)nextWeapon;
+        gameState.characters[2].weaponId = (s16)nextWeapon;
     }
     /* The reference indexes nextWeapon even when it is -1; retain that address. */
     upgrade = &lbl_802C9628[nextWeapon - 0x20];
-    lbl_8030B7F4.flagsB50 &= ~0x40U;
-    if (upgrade->nextWeapon != upgrade->alternateWeapon) lbl_8030B7F4.flagsB50 |= 0x40;
+    gameState.flagsB50 &= ~0x40U;
+    if (upgrade->nextWeapon != upgrade->alternateWeapon) gameState.flagsB50 |= 0x40;
 }
 
-static BOOL e4c70FlagTest(u32 bit) { return (lbl_80310B3C[bit >> 5] & (1U << (bit & 31))) != 0; }
+static BOOL inventoryFlagTest(u32 bit) { return (lbl_80310B3C[bit >> 5] & (1U << (bit & 31))) != 0; }
 /* NON_MATCHING: playerCalcRank - pass 1: typed progress/rank fields and counted flag scans change register and branch sharing. */
 s32 playerCalcRank(void)
 {
     s32 i;
     lbl_8030B4D4.rank = 23;
-    if (lbl_8030B7F4.unk348 < 226) {
-        for (i = 0; i < 24; ++i) if (lbl_802C8E54[i].maximumScore >= lbl_8030B7F4.unk348) {
+    if (gameState.rankScore < 226) {
+        for (i = 0; i < 24; ++i) if (lbl_802C8E54[i].maximumScore >= gameState.rankScore) {
             lbl_8030B4D4.rank = (s8)i;
             break;
         }
@@ -2102,7 +2108,7 @@ s32 playerCalcRank(void)
         u32 word = (u32)lbl_80310A1C.littleEndian[0] | ((u32)lbl_80310A1C.littleEndian[1] << 8) |
             ((u32)lbl_80310A1C.littleEndian[2] << 16) | ((u32)lbl_80310A1C.littleEndian[3] << 24);
         BOOL fullSet;
-        for (i = 0; i < 119; ++i) if (e4c70FlagTest(i + 0x800)) ++count;
+        for (i = 0; i < 119; ++i) if (inventoryFlagTest(i + 0x800)) ++count;
         /* 0 <= count <= 119; rounded f32 quotient/product lies in [0,100]. */
         percentage = __cvt_fp2unsigned((f32)(100.0f * (f32)((f32)count / 119.0f)));
         for (i = 1; i < 9; ++i) {
@@ -2115,19 +2121,19 @@ s32 playerCalcRank(void)
         else if ((s8)lbl_80310A1C.achievement33 == 0x58 && percentage >= 90) lbl_8030B4D4.rank = 17;
         else if (fullSet) lbl_8030B4D4.rank = 18;
         else if (word > 1000) lbl_8030B4D4.rank = 19;
-        else if (lbl_8030B7F4.unk350 >= 2500) lbl_8030B4D4.rank = 20;
-        else if (lbl_8030B7F4.unk34C >= 1000000 && missing == 0) lbl_8030B4D4.rank = 21;
+        else if (gameState.defeatedEnemyCount >= 2500) lbl_8030B4D4.rank = 20;
+        else if (gameState.money >= 1000000 && missing == 0) lbl_8030B4D4.rank = 21;
         else {
-            for (i = 0; i < 22; ++i) if (!e4c70FlagTest(i + 0x40F)) ++flags;
+            for (i = 0; i < 22; ++i) if (!inventoryFlagTest(i + 0x40F)) ++flags;
             lbl_8030B4D4.rank = flags == 0 ? 22 : 14;
         }
         achievements = percentage >= 90;
         if (lbl_80310A1C.achievement33 == 0x58) ++achievements;
         if (lbl_80310A1C.achievement6C == 8) ++achievements;
         if (fullSet) ++achievements;
-        if (lbl_8030B7F4.unk350 >= 2500) ++achievements;
+        if (gameState.defeatedEnemyCount >= 2500) ++achievements;
         flags = 0;
-        for (i = 0; i < 22; ++i) if (e4c70FlagTest(i + 0x40F)) ++flags;
+        for (i = 0; i < 22; ++i) if (inventoryFlagTest(i + 0x40F)) ++flags;
         if (flags == 22) ++achievements;
         if (achievements == 6) {
             lbl_80310B3C[0x164 / 4] |= 4;
@@ -2197,15 +2203,15 @@ void moonfishUpdateProximitySounds(actorWork *actor, s32 playerDistance);
 void moonfishUpdateColorCycle(actorWork *actor, s32 slow);
 #pragma fp_contract on
 
-typedef struct E4C70Line { f32 (*positions)[3]; u8 *color; u32 *unused; u32 count; } E4C70Line;
-extern void fn_802AA2F0(E4C70Line *, s32, u32);
+typedef struct LineDrawRequest { f32 (*positions)[3]; u8 *color; u32 *unused; u32 count; } LineDrawRequest;
+extern void fn_802AA2F0(LineDrawRequest *, s32, u32);
 void moonfishDrawCaptureBeamLine(const f32 *from, const f32 *to);
 
 extern f32 __fmadds(f32, f32, f32), __fnmsubs(f32, f32, f32);
 extern f64 __fmadd(f64, f64, f64), __fnmsub(f64, f64, f64);
 extern void colliderUpdateWorldShapes(void *);
 extern void *colliderFindHitByMaskAndNotify(u32, void *);
-static f32 e4c70PlayerDistance(actorWork *actor)
+static f32 moonfishPlayerDistance(actorWork *actor)
 {
     f32 player[3], origin[3];
     s32 i;
@@ -2213,12 +2219,12 @@ static f32 e4c70PlayerDistance(actorWork *actor)
     for (i = 0; i < 3; ++i) origin[i] = actor->origin[i];
     return fn_80290008(player, origin);
 }
-static BOOL e4c70ParentDead(UnkTask *task)
+static BOOL moonfishParentDead(UnkTask *task)
 {
     if (task->unk8->unk18 & 0x40) { task->unk18 |= 0x40; return 1; }
     return 0;
 }
-static void e4c70FaceCamera(actorWork *actor)
+static void moonfishFaceCamera(actorWork *actor)
 {
     actorModelAngles angles;
     vecAnglesFromDirection(&angles, lbl_803119E0.direction);
@@ -2232,7 +2238,7 @@ void moonfishUpdatePulseParticle(UnkTask *task);
 
 void moonfishUpdateFallingParticle(UnkTask *task);
 
-static void e4c70CameraSweep(actorWork *actor, s8 phase)
+static void moonfishCameraSweep(actorWork *actor, s8 phase)
 {
     f32 angle = (f32)((3.14 * (f64)actor->phaseAngle) / 180.0);
     f32 amount = (f32)(0.5 * sin((f64)angle));
@@ -2251,14 +2257,14 @@ void moonfishUpdateCameraAttachment(UnkTask *task);
 #pragma fp_contract on
 
 extern u32 fldActorPickBiasedOctant(actorWork *, u8);
-static void e4c70Motion(actorWork *actor, u16 motion)
+static void actorHelperMotion(actorWork *actor, u16 motion)
 {
     if (actor != 0 && actor->motionIndex != motion) {
         actor->motionIndex = motion;
         animStartMotion(actor, actor->motionIndex);
     }
 }
-static BOOL e4c70Idle(actorWork *actor)
+static BOOL moonfishIdle(actorWork *actor)
 {
     u8 motion = 0;
     s32 i;
@@ -2266,16 +2272,16 @@ static BOOL e4c70Idle(actorWork *actor)
     if (motion == 0) return 0;
     for (i = 0; i < 3; ++i) actor->velocity[i] = 0.0f;
     for (i = 0; i < 3; ++i) actor->previousPosition[i] = actor->translation[i];
-    e4c70Motion(actor, motion);
+    actorHelperMotion(actor, motion);
     return 1;
 }
-static BOOL e4c70AtRadius(actorWork *actor)
+static BOOL moonfishAtRadius(actorWork *actor)
 {
     if (fldActorHasParameterCount(actor, 15) && (f32)actor->modelData->header->radius != 0.0f)
         return vec3DistanceOrZero(actor->translation, actor->modelData->origin) >= (f32)actor->modelData->header->radius;
     return 0;
 }
-static u8 e4c70Octant(u32 target, u32 base)
+static u8 actorHelperOctant(u32 target, u32 base)
 {
     /* Original subf/addi wrap before srawi/addze (signed /8192). All
      * constant divisors here are positive and cannot overflow. */
@@ -2284,36 +2290,36 @@ static u8 e4c70Octant(u32 target, u32 base)
     if (octant < 0) octant += 8;
     return (u8)octant;
 }
-static u8 e4c70ModelDirection(actorWork *actor, BOOL narrow)
+static u8 moonfishModelDirection(actorWork *actor, BOOL narrow)
 {
     actorModelAngles target, base;
     u8 direction;
     if (actor == 0 || actor->modelData == 0) return 8;
     calcAnglesFromPointToPoint(actor->translation, actor->modelData->origin, &target);
     fldActorGetRecordAngles(actor, &base);
-    direction = e4c70Octant(target.y, base.y);
+    direction = actorHelperOctant(target.y, base.y);
     return narrow ? (u8)pickRandomDirectionWithinRadius(actor, direction, 1) : (u8)fldActorPickBiasedOctant(actor, direction);
 }
-static u8 e4c70TargetDirection(actorWork *actor)
+static u8 moonfishTargetDirection(actorWork *actor)
 {
     actorModelAngles base;
     u32 target = actor->targetAngle;
     fldActorGetRecordAngles(actor, &base);
-    return (u8)fldActorPickBiasedOctant(actor, e4c70Octant(target, base.y));
+    return (u8)fldActorPickBiasedOctant(actor, actorHelperOctant(target, base.y));
 }
-static u32 e4c70DirectionAngle(actorWork *actor, u8 direction)
+static u32 actorHelperDirectionAngle(actorWork *actor, u8 direction)
 {
     actorModelAngles base;
     fldActorGetRecordAngles(actor, &base);
     return (u32)((s32)(base.y + ((u32)direction << 13)) % 65536);
 }
-static s16 e4c70DirectionState(actorWork *actor, u8 direction, s16 stopped, s16 moving)
+static s16 moonfishDirectionState(actorWork *actor, u8 direction, s16 stopped, s16 moving)
 {
     if (actor == 0) return 22;
     if (direction == 8) return stopped;
-    if (actor->targetAngle != e4c70DirectionAngle(actor, direction)) {
+    if (actor->targetAngle != actorHelperDirectionAngle(actor, direction)) {
         /* The reference queries the base angle again on this path. */
-        actor->targetAngle = e4c70DirectionAngle(actor, direction);
+        actor->targetAngle = actorHelperDirectionAngle(actor, direction);
         actor->nextState = (s8)moving;
         return 7;
     }
@@ -2334,33 +2340,33 @@ extern s32 njPushMatrix(const void *), fn_80291E18(s32);
 extern void njProjectScreen(const void *, const actorModelVector *, actorModelVector *);
 extern s32 cameraIsActorWithinViewAngles(moonfishCameraView *, actorWork *);
 
-static void e4c70Tick(s16 *timer) { if (*timer > 0) --*timer; }
-static void e4c70RememberPosition(actorWork *actor)
+static void moonfishTick(s16 *timer) { if (*timer > 0) --*timer; }
+static void moonfishRememberPosition(actorWork *actor)
 {
     s32 i;
     for (i = 0; i < 3; ++i) actor->previousPosition[i] = actor->translation[i];
 }
-static void e4c70StartWalk(actorWork *actor)
+static void moonfishStartWalk(actorWork *actor)
 {
     lbl_802F681C.y = actor->targetAngle;
     calcRotatedOffsetXYZ(&lbl_802F681C, actor->velocity, actor->movementSpeed);
     actor->velocity[1] = 0.0f;
-    e4c70Motion(actor, actor->desiredMotion);
+    actorHelperMotion(actor, actor->desiredMotion);
 }
-static void e4c70Walk(actorWork *actor)
+static void moonfishWalk(actorWork *actor)
 {
     s32 i;
     for (i = 0; i < 3; ++i) actor->translation[i] += actor->velocity[i];
     fldActorSyncColliderTransform(actor);
 }
-static void e4c70StartWait(actorWork *actor)
+static void moonfishStartWait(actorWork *actor)
 {
     s32 i;
-    e4c70Motion(actor, actor->desiredMotion);
+    actorHelperMotion(actor, actor->desiredMotion);
     for (i = 0; i < 3; ++i) actor->velocity[i] = 0.0f;
     actor->wait = 15;
 }
-static void e4c70Wait(actorWork *actor)
+static void moonfishWait(actorWork *actor)
 {
     s32 wait;
     actorDrawMotion(actor);
@@ -2373,14 +2379,14 @@ static void e4c70Wait(actorWork *actor)
 #pragma fp_contract off
 void moonfishUpdateMovement(actorWork *actor);
 
-static void e4c70Quadrant(const actorModelVector *screen)
+static void moonfishQuadrant(const actorModelVector *screen)
 {
     if (screen->x <= 320.0f && screen->y <= 270.0f) lbl_80347794 = 3;
     if (screen->x <= 320.0f && screen->y > 270.0f) lbl_80347794 = 4;
     if (screen->x > 320.0f && screen->y <= 270.0f) lbl_80347794 = 5;
     if (screen->x > 320.0f && screen->y > 270.0f) lbl_80347794 = 6;
 }
-static f32 e4c70CursorStep(void)
+static f32 moonfishCursorStep(void)
 {
     f32 step = (f32)lbl_8034777C / 10.0f;
     step = 5.0f * step; step *= 0.0078125f; step = 16384.0f * step; step *= 0.0078125f;
@@ -2390,7 +2396,7 @@ s32 moonfishUpdateAutoAim(actorWork *actor, f32 playerDistance);
 
 void moonfishUpdateBody(UnkTask *task);
 
-static void e4c70BeginBeam(actorWork *actor)
+static void moonfishBeginBeam(actorWork *actor)
 {
     actor->substate = 1;
     sndPlaySequence(0, 1, 0x22);
@@ -2420,24 +2426,24 @@ extern UnkTask *fldCreateObjectTask(UnkTask *, void (*)(UnkTask *));
 extern s32 texLoadTexList(void *), texListRelease(void *, s32);
 extern void spriteDrawTile(moonfishIndicatorSprite *, s32, u32, f32);
 
-static void e4c70ChildModel(UnkTask *task, actorWork *parent, moonfishModelResource *blob)
+static void moonfishChildModel(UnkTask *task, actorWork *parent, moonfishModelResource *blob)
 {
     actorWork *child = task->unk24;
     child->model = blob->model;
     child->textureList = &blob->texture;
     child->modelData = parent->modelData;
 }
-static void e4c70ChildOrigin(actorWork *child, actorWork *parent)
+static void moonfishChildOrigin(actorWork *child, actorWork *parent)
 {
     s32 i;
     for (i = 0; i < 3; ++i) child->origin[i] = parent->translation[i];
 }
-static void e4c70StopSounds(actorWork *actor)
+static void moonfishStopSounds(actorWork *actor)
 {
     if (actor->soundOn0 != 0) { sndStopHandle(actor->sound0); actor->soundOn0 = 0; }
     if (actor->soundOn1 != 0) { sndStopHandle(actor->sound1); actor->soundOn1 = 0; }
 }
-static void e4c70Indicator(actorWork *actor, u32 nearDistance)
+static void moonfishIndicator(actorWork *actor, u32 nearDistance)
 {
     moonfishIndicatorTile tile = lbl_802C47A0;
     moonfishIndicatorSprite sprite;

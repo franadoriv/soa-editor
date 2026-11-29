@@ -1,10 +1,10 @@
 #include "game/status_menu/status_menu_ship_helpers.h"
 #include "game/system/mll_and_crew_flags.h"
+#include "game/system/game_state.h"
 
 #pragma dont_inline on
 
 extern StatusMenuState lbl_80307638[22];
-extern StatusMenuPlayerView lbl_8030B7F4;
 extern StatusMenuGameModeView lbl_80310A1C;
 extern UnkTask *lbl_8034710C;
 extern u32 lbl_80310B3C[];

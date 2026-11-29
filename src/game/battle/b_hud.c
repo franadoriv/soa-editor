@@ -1,6 +1,7 @@
 #include "game/battle/b_hud.h"
 #include "game/memory.h"
 #include "game/graphics/text_font.h"
+#include "game/system/game_state.h"
 
 extern BattleHudSpriteImage *spriteImageArchiveGetImage(void *, s32);
 extern BattleHudSpriteImage *spriteImageClone(BattleHudSpriteImage *);
@@ -18,7 +19,7 @@ extern UnkTask *lbl_803475A8;
 extern void *lbl_80347628, *lbl_8034762C;
 extern s32 lbl_8034731C, lbl_80347324, lbl_8034732C, lbl_8034733C;
 extern u8 *lbl_80347390;
-extern u8 lbl_8030B7F4[], lbl_802C7C34[], lbl_802C4BF0[];
+extern u8 lbl_802C7C34[], lbl_802C4BF0[];
 extern u8 *lbl_80309DE4[];
 extern f32 lbl_80302A00[7];
 
@@ -216,12 +217,12 @@ void bHudPartyStatusTask(UnkTask *task)
         i = 0;
         memberId = 0;
         while (memberId != -1 && i < 4) {
-            memberId = S8(lbl_8030B7F4, 0x328 + i);
+            memberId = S8(((u8 *)&gameState), 0x328 + i);
             ++i;
         }
         bHudStatusPartyCount = memberId == -1 ? i - 1 : i;
         SPRITES(task) = fn_801E1C7C(bHudStatusPartyCount * 0x70);
-        for (i = 0, spriteBase = 0, actor = lbl_8030B7F4; i < bHudStatusPartyCount; ++i, spriteBase += 28, ++actor) {
+        for (i = 0, spriteBase = 0, actor = ((u8 *)&gameState); i < bHudStatusPartyCount; ++i, spriteBase += 28, ++actor) {
             SPRITES(task)[spriteBase] = spriteImageClone(GET2(0));
             /* [V] The reference has no pointer assignment outside -1..6;
              * primaryActorSprite later invalid entry retains the previous pair. [I] The first
@@ -625,7 +626,7 @@ void bHudDrawSelectionList(UnkTask *task)
             } else if (type >= 9 && type < 15) {
                 /* [V] No reference default assignment for an invalid actor
                  * selector; the -1..6 producer domain remains a precondition. */
-                switch (S8(lbl_8030B7F4, 0x328 + lbl_8034732C)) {
+                switch (S8(((u8 *)&gameState), 0x328 + lbl_8034732C)) {
                 case 0: sprite = GET(0x45); break;
                 case 1: sprite = GET(0x46); break;
                 case 2: sprite = GET(0x47); break;
@@ -738,7 +739,7 @@ void bHudDrawSelectionListRows(UnkTask *task)
         case 0: case 10:
             /* [V] The reference leaves its icon pointer unchanged outside
              * -1..6, rather than selecting a fallback resource. */
-            switch (S8(lbl_8030B7F4, 0x328 + lbl_8034732C)) {
+            switch (S8(((u8 *)&gameState), 0x328 + lbl_8034732C)) {
             case 0: sprite = GET(0x53); break;
             case 1: sprite = GET(0x54); break;
             case 2: sprite = GET(0x55); break;
@@ -1315,7 +1316,7 @@ void bHudSpiritGaugeTask(UnkTask *task)
         i = 0;
         value = 0;
         while (value != -1 && i < 4) {
-            value = S8(lbl_8030B7F4, 0x328 + i);
+            value = S8(((u8 *)&gameState), 0x328 + i);
             ++i;
         }
         bHudSpiritGaugePartyCount = value == -1 ? i - 1 : i;

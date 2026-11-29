@@ -1,4 +1,5 @@
 #include "game/status_menu/status_menu_lifecycle.h"
+#include "game/system/game_state.h"
 
 #pragma dont_inline on
 
@@ -17,7 +18,6 @@ fioLoadHandle *statusMenuArchiveLoadHandle;
 u32 statusMenuInitialLoadHandleStorage[2];
 
 extern Context lbl_80306F88;
-extern Player lbl_8030B7F4;
 extern StatusMenuGameFlagsView lbl_80310B3C;
 extern StatusMenuScenePartView lbl_80310A1C;
 extern UnkTask *lbl_8034710C,*lbl_80347114;
@@ -50,7 +50,7 @@ extern void *fioTakeLoadedData(fioLoadHandle *),*fn_801E1584(void *,u32);
 extern void *memCopy(void *,const void *,u32),*memset(void *,s32,u32);
 
 #define BUTTONS (lbl_80311A60[lbl_80347154]->unk8)
-#define SHIP_MODE ((lbl_80310A1C.scenePart==12 || (lbl_80310A1C.scenePart>=0 && lbl_80310A1C.scenePart<=4)) && lbl_8030B7F4.party[0]==0)
+#define SHIP_MODE ((lbl_80310A1C.scenePart==12 || (lbl_80310A1C.scenePart>=0 && lbl_80310A1C.scenePart<=4)) && gameState.party[0]==0)
 
 /* NON_MATCHING: statusMenuContentTask - child-chain null test adds a pointer move */
 void statusMenuContentTask(UnkTask *task)
@@ -65,7 +65,7 @@ void statusMenuContentTask(UnkTask *task)
         lbl_8034710C=taskCreateAfterParent(lbl_80347114,statusMenuWidgetParentTask);
         lbl_8034710C->unk24=fn_801E1C7C(4);
         task->unk19[0]=1;
-        character=lbl_8030B7F4.characters;
+        character=(Person *)(gameState.characters);
         for(characterIndex=0;characterIndex<6;characterIndex++,character++) if(character->currentMP>character->maximumMP) character->currentMP=character->maximumMP;
         break;
     case 1:
@@ -222,7 +222,7 @@ void statusMenuCreateControllerTask(void)
 
 void statusMenuRemoveShipEquipmentFromInventory(void)
 {
-    Ship *ship=&lbl_8030B7F4.ship;
+    Ship *ship=(Ship *)(&gameState.ship);
     s32 slot;
     for(slot=0;slot<5;slot++) if(ship->cannons[slot]!=-1) itemRemoveFromInventory(ship->cannons[slot],1);
     for(slot=0;slot<3;slot++) if(ship->accessories[slot]!=-1) itemRemoveFromInventory(ship->accessories[slot],1);
@@ -230,7 +230,7 @@ void statusMenuRemoveShipEquipmentFromInventory(void)
 
 void statusMenuAddShipEquipmentToInventory(void)
 {
-    Ship *ship=&lbl_8030B7F4.ship;
+    Ship *ship=(Ship *)(&gameState.ship);
     s32 slot;
     for(slot=0;slot<5;slot++) if(ship->cannons[slot]!=-1) itemAddToInventory(ship->cannons[slot],1);
     for(slot=0;slot<3;slot++) if(ship->accessories[slot]!=-1) itemAddToInventory(ship->accessories[slot],1);

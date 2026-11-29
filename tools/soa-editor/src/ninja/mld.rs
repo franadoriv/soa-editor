@@ -1,6 +1,6 @@
 //! MLD containers (docs/formats.md, "MLD and NMLD"; loader `0x801DAEB8`).
 //!
-//! Header: record count +0, record directory +4 (0x14, or 0x18 after an `NMLD` marker), auxiliary
+//! Header: record count +0, record directory +4 (0x14, or 0x18 after an `NMLD` marker, on the disc), auxiliary
 //! area +8, resource area +0x0C, embedded texture directory +0x10. Records are 0x68 bytes: seven
 //! optional offsets at +8..+0x20 (+0x14 model list, +0x1C motion list), a 32-byte name at +0x24.
 //! A model block: NJCM offset +0, block size +4, NJTL offset +8 (both relative to the block).
@@ -72,7 +72,8 @@ fn list(d: &[u8], off: usize) -> Result<Vec<Option<usize>>, String> {
 pub fn parse(d: &[u8]) -> Result<Mld, String> {
     let count = be32(d, 0)? as usize;
     let table = be32(d, 4)? as usize;
-    if !(table == 0x14 || table == 0x18) || count > 65535 {
+    // 0x14 or 0x18 on the disc; a map the editor added objects to has its table further on (map_file.rs)
+    if table < 0x14 || count > 65535 || table + count * 0x68 > d.len() {
         return Err("not a supported MLD directory".into());
     }
     let mut records = Vec::new();

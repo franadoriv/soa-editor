@@ -1,10 +1,10 @@
 #include "game/battle/b_battle_calculations.h"
+#include "game/system/game_state.h"
 
 extern s32 rand(void);
 extern s8 playerCalcRank(void);
 extern u8 *lbl_80309DE4[];
 extern u8 lbl_80309174[];
-extern u8 lbl_8030B7F4[];
 extern u8 lbl_8030B4D4[];
 extern s16 lbl_803097F0[];
 extern u8 *lbl_80347390;
@@ -138,7 +138,7 @@ s16 bCalcPhysicalAttackDamage(s16 attackerSlot, s16 targetSlot, s32 hitResult, s
     attackerStats = lbl_80309DE4[attackerSlot];
     targetStats = lbl_80309DE4[targetSlot];
     attack = S16(attackerStats, 0x94);
-    if (attackerSlot <= 3 && S8(lbl_8030B7F4, 0x328 + attackerSlot) == 0) {
+    if (attackerSlot <= 3 && S8(((u8 *)&gameState), 0x328 + attackerSlot) == 0) {
         attack += S16(lbl_802C8E54, playerCalcRank() * 0x22 + 0x1A);
     }
     defense = S16(targetStats, 0x96);
@@ -167,7 +167,7 @@ s32 bRollAttackHitResult(s16 attackerSlot, s16 targetSlot)
     s32 accuracy = S16(lbl_80309DE4[attackerIndex], 0x9A);
     s16 evasion = S16(lbl_80309DE4[targetIndex], 0x9C);
     s32 hitResult;
-    if (targetIndex <= 3 && S8(lbl_8030B7F4, 0x328 + targetIndex) == 0) {
+    if (targetIndex <= 3 && S8(((u8 *)&gameState), 0x328 + targetIndex) == 0) {
         evasion += S16(lbl_802C8E54, playerCalcRank() * 0x22 + 0x1E);
     }
     if (rand() % 101 >= (s16)((100 - accuracy + evasion) / 2)) {
@@ -187,8 +187,8 @@ s16 bGetPartyMemberSpiritGain(s16 partySlot)
 {
     typedef struct { u8 unused0[0x1C]; s16 spiritGain; u8 unused1E[0x3E]; } bSpiritCharacterView;
     typedef struct { u8 unused0[0x328]; s8 partyMembers[4]; } bSpiritPartyView;
-    bSpiritPartyView *partyState = (bSpiritPartyView *)lbl_8030B7F4;
-    return ((bSpiritCharacterView *)lbl_8030B7F4)[partyState->partyMembers[partySlot]].spiritGain;
+    bSpiritPartyView *partyState = (bSpiritPartyView *)((u8 *)&gameState);
+    return ((bSpiritCharacterView *)((u8 *)&gameState))[partyState->partyMembers[partySlot]].spiritGain;
 }
 
 s32 compareBySecondS32(const s32 *leftRecord, const s32 *rightRecord)
@@ -207,7 +207,7 @@ void bRollEncounterInitiative(void)
     initiativeChance = S8(lbl_8030B4D4, 0x2D5);
     roll = rand() % 101;
     if (initiativeChance == -1) {
-        initiativeChance = 30 + ((bEncounterCharacterView *)lbl_8030B7F4)[S8(lbl_8030B7F4, 0x328)].level * 4 - lbl_80347390[0];
+        initiativeChance = 30 + ((bEncounterCharacterView *)((u8 *)&gameState))[S8(((u8 *)&gameState), 0x328)].level * 4 - lbl_80347390[0];
         if (initiativeChance < 0) initiativeChance = 0;
         if (initiativeChance > 30) initiativeChance = 30;
     }
@@ -218,7 +218,7 @@ void bRollEncounterInitiative(void)
     initiativeChance = S8(lbl_8030B4D4, 0x2D6);
     roll = rand() % 101;
     if (initiativeChance == -1) {
-        initiativeChance = lbl_80347390[0] - ((bEncounterCharacterView *)lbl_8030B7F4)[S8(lbl_8030B7F4, 0x328)].level * 4;
+        initiativeChance = lbl_80347390[0] - ((bEncounterCharacterView *)((u8 *)&gameState))[S8(((u8 *)&gameState), 0x328)].level * 4;
         if (initiativeChance < 0) initiativeChance = 0;
         if (initiativeChance > 70) initiativeChance = 70;
     }

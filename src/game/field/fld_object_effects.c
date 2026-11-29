@@ -1,5 +1,6 @@
 #pragma dont_inline on
 #include "game/field/fld_object_effects.h"
+#include "game/system/game_state.h"
 
 #pragma dont_inline on
 
@@ -17,14 +18,9 @@ typedef struct fldObjectCameraView {
 typedef struct fldObjectPartyEntry {
     u8 unk0[0x18]; s16 currentHP; u8 unk1A[0x42];
 } fldObjectPartyEntry;
-typedef union fldObjectPartyView {
-    fldObjectPartyEntry entries[1];
-    struct { u8 unk0[0x328]; s8 members[4]; } fields;
-} fldObjectPartyView;
 
 extern Work *lbl_80347450;
 extern fldObjectCameraView lbl_80311970;
-extern fldObjectPartyView lbl_8030B7F4;
 extern u32 lbl_803474EC;
 extern s32 rand(void);
 extern f64 __fabs(f64);
@@ -166,9 +162,9 @@ static inline void zeroAngles(Angles *value)
             s32 i; \
             vibration(work,100.0f,0.9f); \
             for (i=0;i<4;++i) { \
-                s32 index=lbl_8030B7F4.fields.members[i]; \
+                s32 index=gameState.party[i]; \
                 if (index>=0) { \
-                    fldObjectPartyEntry *entry=&lbl_8030B7F4.entries[index]; \
+                    fldObjectPartyEntry *entry=(fldObjectPartyEntry *)&gameState.characters[index]; \
                     if (entry) { \
                         s32 health=entry->currentHP; \
                         if (health>301) entry->currentHP=health-300; \

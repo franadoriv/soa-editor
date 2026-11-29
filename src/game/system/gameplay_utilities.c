@@ -1,9 +1,9 @@
 #include "game/system/gameplay_utilities.h"
+#include "game/system/game_state.h"
 extern shipDefinition lbl_802D6740[];
 extern shipEquipmentDefinition lbl_802D7E4C[];
 extern shipAccessoryDefinition lbl_802D83EC[];
 extern shipCrewDefinition lbl_802D8E64[];
-extern shipSaveStateView lbl_8030B7F4;
 extern shipStatsStateView lbl_8030B4D4;
 extern s32 shipCrewIsActive(s8);
 extern void *memCopy(void *, const void *, u32);
@@ -59,12 +59,12 @@ s32 shipCrewBuildActiveRoster(s8 *roster)
 }
 
 /* NON_MATCHING: shipSumModifierValueByKind - pass 1: typed loops consolidate repeated validation and paired accessory unrolling. */
-s32 shipSumModifierValueByKind(shipState *ship, s8 *roster, s32 kind)
+s32 shipSumModifierValueByKind(ShipRecord *ship, s8 *roster, s32 kind)
 {
     s32 total = 0, i, j, id;
     if (ship == 0 || roster == 0 || kind < 0 || kind >= 98) return 0;
     for (i = 0; i < 5; i++) {
-        id = ship->equipment[i];
+        id = ship->cannons[i];
         if (shipIsValidEquipmentId(id)) {
             shipStatModifier *modifier = &lbl_802D7E4C[id - 400].modifier;
             if (modifier->kind == kind) total += modifier->value;
@@ -83,13 +83,13 @@ s32 shipSumModifierValueByKind(shipState *ship, s8 *roster, s32 kind)
     /* At most 39 signed-halfword contributions cannot overflow s32. */
     return total;
 }
-s32 shipGetEquipmentAttribute(shipState *ship, s8 *roster, shipEquipmentDefinition *item)
+s32 shipGetEquipmentAttribute(ShipRecord *ship, s8 *roster, shipEquipmentDefinition *item)
 {
     s32 value = 0;
     if (item != 0) value = item->attribute;
     return value;
 }
-s32 shipGetEquipmentCategory(shipState *ship, s8 *roster, shipEquipmentDefinition *item)
+s32 shipGetEquipmentCategory(ShipRecord *ship, s8 *roster, shipEquipmentDefinition *item)
 {
     s32 value = 0;
     if (item != 0) value = item->category;
@@ -97,7 +97,7 @@ s32 shipGetEquipmentCategory(shipState *ship, s8 *roster, shipEquipmentDefinitio
 }
 
 /* NON_MATCHING: shipCalcEquipmentCost - pass 1: typed item and explicit argument forwarding alter temporary allocation. */
-s32 shipCalcEquipmentCost(shipState *ship, s8 *roster, shipEquipmentDefinition *item)
+s32 shipCalcEquipmentCost(ShipRecord *ship, s8 *roster, shipEquipmentDefinition *item)
 {
     s32 result = 0, kind;
     if (item != 0) result = item->cost;
@@ -115,7 +115,7 @@ s32 shipCalcEquipmentCost(shipState *ship, s8 *roster, shipEquipmentDefinition *
 }
 
 /* NON_MATCHING: shipCalcEquipmentPower - pass 1: typed item and explicit argument forwarding alter temporary allocation. */
-s32 shipCalcEquipmentPower(shipState *ship, s8 *roster, shipEquipmentDefinition *item)
+s32 shipCalcEquipmentPower(ShipRecord *ship, s8 *roster, shipEquipmentDefinition *item)
 {
     s32 result = 0, kind;
     if (item != 0) result = item->power;
@@ -133,7 +133,7 @@ s32 shipCalcEquipmentPower(shipState *ship, s8 *roster, shipEquipmentDefinition 
 }
 
 /* NON_MATCHING: shipCalcValue - pass 1: typed definition lookup folds fixed-address checks. */
-s32 shipCalcValue(shipState *ship, s8 *roster)
+s32 shipCalcValue(ShipRecord *ship, s8 *roster)
 {
     s32 result = 0;
     if (ship != 0 && roster != 0 && shipIsValidId(ship->id)) {
@@ -143,7 +143,7 @@ s32 shipCalcValue(shipState *ship, s8 *roster)
 }
 
 /* NON_MATCHING: fn_8021A83C - pass 1: validation-only branches can fold; every original path returns zero. */
-s32 fn_8021A83C(shipState *ship, s8 *roster)
+s32 fn_8021A83C(ShipRecord *ship, s8 *roster)
 {
     s32 result = 0;
     if (ship != 0 && roster != 0 && shipIsValidId(ship->id)) result = 0;
@@ -151,7 +151,7 @@ s32 fn_8021A83C(shipState *ship, s8 *roster)
 }
 
 /* NON_MATCHING: fn_8021A880 - pass 1: typed definition lookup and explicit unsigned word wrap alter expression scheduling. */
-s32 fn_8021A880(shipState *ship, s8 *roster)
+s32 fn_8021A880(ShipRecord *ship, s8 *roster)
 {
     s32 result = 0;
     if (ship != 0 && roster != 0 && shipIsValidId(ship->id)) {
@@ -164,7 +164,7 @@ s32 fn_8021A880(shipState *ship, s8 *roster)
 }
 
 /* NON_MATCHING: fn_8021A940 - pass 1: typed definition lookup and explicit unsigned word wrap alter expression scheduling. */
-s32 fn_8021A940(shipState *ship, s8 *roster)
+s32 fn_8021A940(ShipRecord *ship, s8 *roster)
 {
     s32 result = 0;
     if (ship != 0 && roster != 0 && shipIsValidId(ship->id)) {
@@ -177,7 +177,7 @@ s32 fn_8021A940(shipState *ship, s8 *roster)
 }
 
 /* NON_MATCHING: fn_8021A9C4 - pass 1: typed definition lookup and explicit unsigned word wrap alter expression scheduling. */
-s32 fn_8021A9C4(shipState *ship, s8 *roster)
+s32 fn_8021A9C4(ShipRecord *ship, s8 *roster)
 {
     s32 result = 0;
     if (ship != 0 && roster != 0 && shipIsValidId(ship->id)) {
@@ -190,7 +190,7 @@ s32 fn_8021A9C4(shipState *ship, s8 *roster)
 }
 
 /* NON_MATCHING: fn_8021AB60 - pass 1: typed definition lookup and explicit unsigned word wrap alter expression scheduling. */
-s32 fn_8021AB60(shipState *ship, s8 *roster)
+s32 fn_8021AB60(ShipRecord *ship, s8 *roster)
 {
     s32 result = 0;
     if (ship != 0 && roster != 0 && shipIsValidId(ship->id)) {
@@ -203,7 +203,7 @@ s32 fn_8021AB60(shipState *ship, s8 *roster)
 }
 
 /* NON_MATCHING: fn_8021AC20 - pass 1: typed definition lookup and explicit unsigned word wrap alter expression scheduling. */
-s32 fn_8021AC20(shipState *ship, s8 *roster)
+s32 fn_8021AC20(ShipRecord *ship, s8 *roster)
 {
     s32 result = 0;
     if (ship != 0 && roster != 0 && shipIsValidId(ship->id)) {
@@ -216,7 +216,7 @@ s32 fn_8021AC20(shipState *ship, s8 *roster)
 }
 
 /* NON_MATCHING: fn_8021ACE0 - pass 1: typed definition lookup and explicit unsigned word wrap alter expression scheduling. */
-s32 fn_8021ACE0(shipState *ship, s8 *roster)
+s32 fn_8021ACE0(ShipRecord *ship, s8 *roster)
 {
     s32 result = 0;
     if (ship != 0 && roster != 0 && shipIsValidId(ship->id)) {
@@ -229,7 +229,7 @@ s32 fn_8021ACE0(shipState *ship, s8 *roster)
 }
 
 /* NON_MATCHING: shipCalcMaxHp - pass 1: typed definition lookup and explicit unsigned word wrap alter expression scheduling. */
-s32 shipCalcMaxHp(shipState *ship, s8 *roster)
+s32 shipCalcMaxHp(ShipRecord *ship, s8 *roster)
 {
     s32 result = 0;
     if (ship != 0 && roster != 0 && shipIsValidId(ship->id)) {
@@ -242,7 +242,7 @@ s32 shipCalcMaxHp(shipState *ship, s8 *roster)
 }
 
 /* NON_MATCHING: shipCalcElementStat - pass 1: typed element array and explicit forwarding alter indexed lookup allocation. */
-s32 shipCalcElementStat(shipState *ship, s8 *roster, s32 element)
+s32 shipCalcElementStat(ShipRecord *ship, s8 *roster, s32 element)
 {
     s32 result = 0, kind;
     if (ship != 0 && roster != 0 && shipIsValidId(ship->id) && element >= 0 && element < 6) {
@@ -262,11 +262,11 @@ s32 shipCalcElementStat(shipState *ship, s8 *roster, s32 element)
 }
 
 /* NON_MATCHING: shipFillEquipmentSlotStats - pass 1: typed output and range helpers change branch layout. */
-void shipFillEquipmentSlotStats(shipEquipmentStats *output, shipState *ship, s8 *roster, s32 slot)
+void shipFillEquipmentSlotStats(shipEquipmentStats *output, ShipRecord *ship, s8 *roster, s32 slot)
 {
     if (output != 0) {
-        if (ship != 0 && slot >= 0 && slot < 5 && shipIsValidEquipmentId(ship->equipment[slot])) {
-            shipEquipmentDefinition *item = &lbl_802D7E4C[ship->equipment[slot] - 400];
+        if (ship != 0 && slot >= 0 && slot < 5 && shipIsValidEquipmentId(ship->cannons[slot])) {
+            shipEquipmentDefinition *item = &lbl_802D7E4C[ship->cannons[slot] - 400];
             output->power = (s16)shipCalcEquipmentPower(ship, roster, item);
             output->cost = (s16)shipCalcEquipmentCost(ship, roster, item);
             output->category = item->category;
@@ -281,7 +281,7 @@ void shipFillEquipmentSlotStats(shipEquipmentStats *output, shipState *ship, s8 
 }
 
 /* NON_MATCHING: shipFillStats - pass 1: typed arrays replace inlined lookups and pointer induction. */
-void shipFillStats(shipDerivedStats *output, shipState *ship, s8 *roster)
+void shipFillStats(shipDerivedStats *output, ShipRecord *ship, s8 *roster)
 {
     s32 i;
     output->maxHp = shipCalcMaxHp(ship, roster);
@@ -298,7 +298,7 @@ void shipFillStats(shipDerivedStats *output, shipState *ship, s8 *roster)
 }
 
 /* NON_MATCHING: shipFillStatsWithActiveCrew - pass 1: shared roster fill replaces the inlined fill. */
-void shipFillStatsWithActiveCrew(shipDerivedStats *output, shipState *ship)
+void shipFillStatsWithActiveCrew(shipDerivedStats *output, ShipRecord *ship)
 {
     s8 roster[22];
     shipCrewBuildActiveRoster(roster);
@@ -310,7 +310,7 @@ void shipRecalcStats(void)
 {
     s8 roster[22];
     shipCrewBuildActiveRoster(roster);
-    shipFillStats(&lbl_8030B4D4.ship, &lbl_8030B7F4.ship, roster);
+    shipFillStats(&lbl_8030B4D4.ship, &gameState.ship, roster);
 }
 
 /* NON_MATCHING: shipRestoreHpToMaximum - pass 1: shared roster fill replaces the inlined fill. */
@@ -318,7 +318,7 @@ void shipRestoreHpToMaximum(void)
 {
     s8 roster[22];
     shipCrewBuildActiveRoster(roster);
-    lbl_8030B7F4.ship.currentHp = shipCalcMaxHp(&lbl_8030B7F4.ship, roster);
+    gameState.ship.currentHp = shipCalcMaxHp(&gameState.ship, roster);
 }
 
 /* [V] Both setters store accessories at 1580, not 158A: retain the overlap. */
@@ -328,14 +328,14 @@ static inline void equipDefinition(shipDefinition *definition)
     for (i = 0; i < 5; i++) {
         item = definition->equipment[i];
         if (shipIsValidEquipmentId(item)) {
-            lbl_8030B7F4.ship.equipment[i] = item;
+            gameState.ship.cannons[i] = item;
             inventoryAddItem(item);
         }
     }
     for (i = 0; i < 3; i++) {
         item = definition->accessories[i];
         if (item >= 440 && item <= 479) {
-            lbl_8030B7F4.ship.equipment[i] = item;
+            gameState.ship.cannons[i] = item;
             inventoryAddItem(item);
         }
     }
@@ -346,9 +346,9 @@ void shipSetDefinition(s32 id)
 {
     if (shipIsValidId(id)) {
         shipDefinition *definition = &lbl_802D6740[id];
-        lbl_8030B7F4.ship.id = (s8)id;
-        memCopy(lbl_8030B7F4.ship.name, definition, 17);
-        lbl_8030B7F4.ship.name[16] = 0;
+        gameState.ship.id = (s8)id;
+        memCopy(gameState.ship.name, definition, 17);
+        gameState.ship.name[16] = 0;
         shipRestoreHpToMaximum();
         shipRecalcStats();
     }
@@ -360,11 +360,11 @@ void shipReplaceEquipmentFromDefinition(s32 id)
     if (shipIsValidId(id)) {
         shipDefinition *definition = &lbl_802D6740[id];
         s32 i;
-        lbl_8030B7F4.ship.id = (s8)id;
-        memCopy(lbl_8030B7F4.ship.name, definition, 17);
-        lbl_8030B7F4.ship.name[16] = 0;
-        for (i = 0; i < 5; i++) lbl_8030B7F4.ship.equipment[i] = -1;
-        for (i = 0; i < 3; i++) lbl_8030B7F4.ship.accessories[i] = -1;
+        gameState.ship.id = (s8)id;
+        memCopy(gameState.ship.name, definition, 17);
+        gameState.ship.name[16] = 0;
+        for (i = 0; i < 5; i++) gameState.ship.cannons[i] = -1;
+        for (i = 0; i < 3; i++) gameState.ship.accessories[i] = -1;
         inventoryRemoveItem(430);
         equipDefinition(definition);
         shipRestoreHpToMaximum();
@@ -378,12 +378,12 @@ void shipLoadDefinitionAndSpecialEquipment(s32 id)
     if (shipIsValidId(id)) {
         shipDefinition *definition = &lbl_802D6740[id];
         s16 item;
-        lbl_8030B7F4.ship.id = (s8)id;
-        memCopy(lbl_8030B7F4.ship.name, definition, 17);
-        lbl_8030B7F4.ship.name[16] = 0;
+        gameState.ship.id = (s8)id;
+        memCopy(gameState.ship.name, definition, 17);
+        gameState.ship.name[16] = 0;
         item = definition->equipment[4];
         if (shipIsValidEquipmentId(item)) {
-            lbl_8030B7F4.ship.equipment[4] = item;
+            gameState.ship.cannons[4] = item;
             inventoryAddItem(item);
         }
         shipRestoreHpToMaximum();
@@ -396,10 +396,10 @@ void shipInitLevelAndEquipmentFromDefinition(s32 id)
 {
     if (shipIsValidId(id)) {
         shipDefinition *definition = &lbl_802D6740[id];
-        lbl_8030B7F4.ship.level = 0;
-        lbl_8030B7F4.ship.id = (s8)id;
-        memCopy(lbl_8030B7F4.ship.name, definition, 17);
-        lbl_8030B7F4.ship.name[16] = 0;
+        gameState.ship.level = 0;
+        gameState.ship.id = (s8)id;
+        memCopy(gameState.ship.name, definition, 17);
+        gameState.ship.name[16] = 0;
         equipDefinition(definition);
         shipRestoreHpToMaximum();
         shipRecalcStats();
@@ -426,12 +426,12 @@ void shipSetupById(s32 id)
 void shipResetData(void)
 {
     s32 i;
-    lbl_8030B7F4.ship.id = -1;
-    lbl_8030B7F4.ship.level = 0;
-    lbl_8030B7F4.ship.currentHp = 0;
-    for (i = 0; i < 17; i++) lbl_8030B7F4.ship.name[i] = 0;
-    for (i = 0; i < 5; i++) lbl_8030B7F4.ship.equipment[i] = -1;
-    for (i = 0; i < 3; i++) lbl_8030B7F4.ship.accessories[i] = -1;
+    gameState.ship.id = -1;
+    gameState.ship.level = 0;
+    gameState.ship.currentHp = 0;
+    for (i = 0; i < 17; i++) gameState.ship.name[i] = 0;
+    for (i = 0; i < 5; i++) gameState.ship.cannons[i] = -1;
+    for (i = 0; i < 3; i++) gameState.ship.accessories[i] = -1;
 }
 
 extern collisionObjectSlot lbl_803154B0[8];

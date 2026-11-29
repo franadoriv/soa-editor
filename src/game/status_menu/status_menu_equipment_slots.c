@@ -1,4 +1,5 @@
 #include "game/status_menu/status_menu_equipment_slots.h"
+#include "game/system/game_state.h"
 
 #pragma dont_inline on
 
@@ -16,7 +17,6 @@ typedef char statusMenuEquipmentSlotMenuTableSize[sizeof(Menu)*22==0xA50?1:-1];
 
 extern Context lbl_80306F88;
 extern Menu lbl_80307638[22];
-extern statusMenuEquipmentPartyView lbl_8030B7F4;
 extern UnkTask *lbl_8034710C;
 extern s32 lbl_80347110;
 extern void *lbl_80347154;
@@ -36,7 +36,6 @@ extern s32 menuFindNextEnabledItem(u32,s32,s32,s32,s32);
 
 #define C lbl_80306F88
 #define S lbl_80307638
-#define PLAYER lbl_8030B7F4
 #define M (*(Menu **)lbl_8034710C->unk24)
 #define W(i) ((Widget *)C.widgetTasks[i]->unk24)
 #define A(i) (&W(i)->transform.animation)
@@ -84,9 +83,9 @@ s32 statusMenuUpdateEquipmentSlotSelection(void)
         statusMenuSetControlFlags(menu,1,0,0,1,0);
         statusMenuSetHelpText(0);
         statusMenuShowEquipmentSlotWidgets(); statusMenuResetEquipmentSlotWidgetPositions(); statusMenuAnimateEquipmentSlotEntry();
-        characterId=PLAYER.fields.partyCharacterIds[states[1].selectionIndex];
+        characterId=gameState.party[states[1].selectionIndex];
         statusMenuSetComparisonCharacter(characterId);
-        character=&PLAYER.entries[characterId];
+        character=(Person *)(&gameState.characters[characterId]);
         for(slotIndex=0;slotIndex<3;slotIndex++) {
             detailConfig=(Config *)W(90+slotIndex)->config;
             EQUIP_SWITCH(slotIndex,character,itemId,cacheIndex);
@@ -149,12 +148,12 @@ s32 statusMenuUpdateEquipmentSlotSelection(void)
 /* NON_MATCHING: statusMenuPollEquipmentSlotInput - input branch layout and typed task-array anchor use different loads and registers */
 s32 statusMenuPollEquipmentSlotInput(void)
 {
-    s32 characterId=PLAYER.fields.partyCharacterIds[S[1].selectionIndex];
+    s32 characterId=gameState.party[S[1].selectionIndex];
     Menu *menu=M;
     Person *character;
     s32 itemId;
     statusMenuSetComparisonCharacter(characterId);
-    character=&PLAYER.entries[characterId];
+    character=(Person *)(&gameState.characters[characterId]);
     ITEM_SWITCH(menu->selectionIndex,character,itemId);
     if(itemId!=-1) statusMenuSetHelpText(itemGetHelpText((s16)itemId));
     else statusMenuSetHelpText(0);
@@ -217,7 +216,7 @@ void statusMenuRefreshEquipmentSlotCharacter(void)
     Menu *menu=M;
     Menu *states=S;
     s32 partySlot=menu->secondaryIndex;
-    s32 characterId=PLAYER.fields.partyCharacterIds[partySlot];
+    s32 characterId=gameState.party[partySlot];
     Person *character;
     s32 slotIndex;
     Animation *animation;
@@ -226,7 +225,7 @@ void statusMenuRefreshEquipmentSlotCharacter(void)
     statusMenuSetWidgetTargetPosition(animation,-348.0f,61.0f);
     statusMenuSetWidgetPosition(animation,-348.0f,61.0f);
     menuAnimSetExpanded(animation);
-    character=&PLAYER.entries[characterId];
+    character=(Person *)(&gameState.characters[characterId]);
     for(slotIndex=0;slotIndex<3;slotIndex++) {
         EQUIP_SWITCH(slotIndex,character,itemId,cacheIndex);
         statusMenuLoadItemDetailCache((s8)cacheIndex,itemId,(s8)(slotIndex+1));

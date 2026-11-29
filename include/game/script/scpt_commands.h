@@ -3,6 +3,8 @@
 
 #include "game/task.h"
 #include "game/script/scpt_actor.h"
+#include "game/system/character_record.h"
+#include "game/system/game_state.h"
 
 /* [V] Widths and offsets checked in the owned reference instructions.
  * [I] These partial views describe access patterns, not original names.
@@ -143,33 +145,16 @@ typedef struct scptHandlerState {
     scptCameraSplineWithRoll *cameraPath;
     u32 cameraFrame, cameraFlags;
 } scptHandlerState;
-typedef struct scptPartyMemberView {
-    u8 pad0[0xD];
-    u8 currentMp, maximumMp;
-    u8 padF[9];
-    s16 currentHp, maximumHp;
-    u8 pad1C[0x40];
-} scptPartyMemberView;
-typedef struct scptPartyStateView {
-    scptPartyMemberView members[6];
-    u8 pad228[0x100];
-    s8 formation[4];
-    u8 pad32C[0x1250];
-    u32 shipCurrentHp;
-} scptPartyStateView;
 typedef struct scptShipStatsView { u8 pad0[0x2DC]; u32 shipMaxHp; } scptShipStatsView;
 
 #ifdef __MWERKS__
 typedef char scptHandlerRecordSize[sizeof(scptHandlerRecord)==0x34?1:-1];
 typedef char scptActorListTemplateSize[sizeof(scptActorListTemplate)==0x14?1:-1];
 typedef char scptActorRequestWorkSize[sizeof(scptActorRequestWork)==0x44?1:-1];
-typedef char scptPartyMemberViewSize[sizeof(scptPartyMemberView)==0x5C?1:-1];
 typedef char scptHandlerStateSize[sizeof(scptHandlerState)==0x1920?1:-1];
-typedef char scptPartyStateViewSize[sizeof(scptPartyStateView)==0x1580?1:-1];
 #endif
 
 extern scptHandlerState lbl_8030CEA0;
-extern scptPartyStateView lbl_8030B7F4;
 extern scptShipStatsView lbl_8030B4D4;
 extern u32 lbl_80310B3C[];
 /* [V] The reference .sdata2 word is the 0x7F7FFFFF script sentinel. */

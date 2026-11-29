@@ -2,6 +2,7 @@
 #include "game/battle/b_actor_model_id.h"
 #include "game/battle/b_presentation.h"
 #include "game/battle/b_actor_hit_reaction.h"
+#include "game/system/game_state.h"
 
 #pragma readonly_strings on
 
@@ -66,10 +67,6 @@ typedef struct bActorStatusSlotView {
 extern bActorStatusSlotView lbl_80309174[];
 extern void bActorApplyActionTargetFeedback(UnkTask *);
 extern void bActorRequestItemModelsStop(UnkTask *);
-typedef struct bActorPartyRosterView {
-    u8 unk0[0x328]; s8 partyModelIds[4];
-} bActorPartyRosterView;
-extern bActorPartyRosterView lbl_8030B7F4;
 extern s8 bActorFindSlotByPartyIndex(s32);
 extern char *strcat(char *, const char *);
 extern void *memcpy(void *, const void *, u32);
@@ -1642,7 +1639,7 @@ u32 bActionGetPartyModelMask(s32 mode)
     if (mode != 0) {
         s8 i;
         for (i = 0; i < 4; i++) {
-            switch (lbl_8030B7F4.partyModelIds[i]) {
+            switch (gameState.party[i]) {
             case 0: flags |= 1; break;
             case 1: flags |= 2; break;
             case 2: flags |= 4; break;

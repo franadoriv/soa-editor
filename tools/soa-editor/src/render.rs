@@ -2,6 +2,8 @@
 //! perspective-correct texture coordinates, per-vertex lighting and a blended pass for strips with the
 //! "use alpha" flag. It is a viewer, not an emulation of the GameCube's TEV. It also keeps, per pixel,
 //! the object that pixel belongs to (for picking), tints a highlighted object, and draws a skeleton.
+//! The editor's window draws the same on the graphics card (`gpu.rs`) with the camera's matrix, the
+//! picking ray and the skeleton's lines given here; the command line (`--render`) and the tests use this one.
 
 use crate::gvr::Texture;
 use crate::ninja::pose::Tri;
@@ -29,6 +31,26 @@ impl Camera {
         let (sp, cp) = self.pitch.sin_cos();
         [self.target[0] + self.dist * cp * sy, self.target[1] + self.dist * sp, self.target[2] + self.dist * cp * cy]
     }
+
+    /// The direction the camera looks in.
+    pub fn forward(&self) -> [f32; 3] {
+        norm(sub(self.target, self.eye()))
+    }
+
+    /// The projection the CPU renderer makes, as a matrix (column major) for a picture of `w` x `h`:
+    /// x and y as `View::screen` places them, depth reversed (1 at the near plane, 0 at infinity).
+    pub fn view_proj(&self, w: f32, h: f32) -> [[f32; 4]; 4] {
+        let v = View::new(self, w.max(1.0) as usize, h.max(1.0) as usize);
+        let (sx, sy) = (v.focal / (w * 0.5), v.focal / (h * 0.5));
+        let row = |a: [f32; 3], k: f32| [a[0] * k, a[1] * k, a[2] * k, -dot(a, v.eye) * k];
+        let rows = [row(v.r, sx), row(v.u, sy), [0.0, 0.0, 0.0, v.near], row(v.f, 1.0)];
+        [0, 1, 2, 3].map(|c| [rows[0][c], rows[1][c], rows[2][c], rows[3][c]])
+    }
+}
+
+/// The direction of the light (the same for every picture).
+pub fn light() -> [f32; 3] {
+    norm([0.35, 0.85, 0.4])
 }
 
 #[derive(Clone, Copy)]
@@ -136,7 +158,7 @@ pub struct Frame {
 pub const NO_OBJECT: u32 = u32::MAX;
 
 /// Colour of the selected object (tint and skeleton), chosen to stand out from the game's palette.
-const HIGHLIGHT: [f32; 3] = [1.0, 0.2, 0.85];
+pub const HIGHLIGHT: [f32; 3] = [1.0, 0.2, 0.85];
 
 /// The camera's view basis for one frame size.
 struct View {
@@ -183,7 +205,7 @@ pub fn render(tris: &[Tri], textures: &[Option<std::sync::Arc<Texture>>], cam: &
     let mut ids = vec![NO_OBJECT; width * height];
     let view = View::new(cam, width, height);
     let (eye, f, focal, near) = (view.eye, view.f, view.focal, view.near);
-    let light = norm([0.35, 0.85, 0.4]);
+    let light = light();
 
     let shade = |t: &Tri, k: usize| -> VV {
         let v = &t.v[k];
@@ -332,14 +354,17 @@ fn dot_at(frame: &mut Frame, p: (f32, f32), radius: isize, c: [u8; 3]) {
     }
 }
 
-/// Draw the object hierarchy over a rendered frame: a line from each object's origin to its parent's,
-/// a dot at each origin; the selected object and the link to its parent in the highlight colour. Drawn on top of the
-/// model (no depth test) so hidden joints stay visible.
-pub fn skeleton(frame: &mut Frame, cam: &Camera, joints: &[Option<[f32; 3]>], parents: &[Option<usize>], selected: Option<usize>) {
-    const BONE: [u8; 3] = [110, 215, 255];
-    const SEL: [u8; 3] = [(HIGHLIGHT[0] * 255.0) as u8, (HIGHLIGHT[1] * 255.0) as u8, (HIGHLIGHT[2] * 255.0) as u8];
-    let view = View::new(cam, frame.width, frame.height);
+/// The object hierarchy as a picture of `w` x `h` shows it: a line from each object's origin to its
+/// parent's (true: the selected object's), a dot at each origin (true: the selected one).
+pub struct Skeleton {
+    pub lines: Vec<((f32, f32), (f32, f32), bool)>,
+    pub dots: Vec<((f32, f32), bool)>,
+}
+
+pub fn skeleton_lines(cam: &Camera, w: usize, h: usize, joints: &[Option<[f32; 3]>], parents: &[Option<usize>], selected: Option<usize>) -> Skeleton {
+    let view = View::new(cam, w, h);
     let near = view.near;
+    let mut out = Skeleton { lines: Vec::new(), dots: Vec::new() };
     for (i, j) in joints.iter().enumerate() {
         let (Some(j), Some(Some(p))) = (j, parents.get(i)) else { continue };
         let Some(Some(pj)) = joints.get(*p) else { continue };
@@ -353,19 +378,139 @@ pub fn skeleton(frame: &mut Frame, cam: &Camera, joints: &[Option<[f32; 3]>], pa
             let m = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, near];
             if a[2] < near { a = m } else { b = m }
         }
-        line(frame, view.screen(a), view.screen(b), if selected == Some(i) { SEL } else { BONE });
+        out.lines.push((view.screen(a), view.screen(b), selected == Some(i)));
     }
     for (i, j) in joints.iter().enumerate() {
         let Some(j) = j else { continue };
         let v = view.to_view(*j);
         if v[2] >= near && selected != Some(i) {
-            dot_at(frame, view.screen(v), 2, BONE);
+            out.dots.push((view.screen(v), false));
         }
     }
     if let Some(Some(j)) = selected.and_then(|s| joints.get(s)) {
         let v = view.to_view(*j);
         if v[2] >= near {
-            dot_at(frame, view.screen(v), 4, SEL);
+            out.dots.push((view.screen(v), true));
+        }
+    }
+    out
+}
+
+/// Draw the object hierarchy over a rendered frame (`skeleton_lines`); the selected object and the link
+/// to its parent in the highlight colour. Drawn on top of the model (no depth test) so hidden joints stay
+/// visible.
+pub fn skeleton(frame: &mut Frame, cam: &Camera, joints: &[Option<[f32; 3]>], parents: &[Option<usize>], selected: Option<usize>) {
+    const BONE: [u8; 3] = [110, 215, 255];
+    const SEL: [u8; 3] = [(HIGHLIGHT[0] * 255.0) as u8, (HIGHLIGHT[1] * 255.0) as u8, (HIGHLIGHT[2] * 255.0) as u8];
+    let sk = skeleton_lines(cam, frame.width, frame.height, joints, parents, selected);
+    for (a, b, sel) in sk.lines {
+        line(frame, a, b, if sel { SEL } else { BONE });
+    }
+    for (p, sel) in sk.dots {
+        dot_at(frame, p, if sel { 4 } else { 2 }, if sel { SEL } else { BONE });
+    }
+}
+
+/// The object under pixel (`x`, `y`) of a picture of `w` x `h`, as `render` would write it in `Frame::ids`:
+/// the nearest triangle drawn without blending whose colour is opaque enough there, found by a ray through
+/// the pixel's centre.
+#[allow(clippy::too_many_arguments)]
+pub fn pick(tris: &[Tri], textures: &[Option<std::sync::Arc<Texture>>], cam: &Camera, w: usize, h: usize, x: usize, y: usize, opt: Options) -> Option<u32> {
+    let view = View::new(cam, w, h);
+    let (dx, dy) = ((x as f32 + 0.5 - w as f32 * 0.5) / view.focal, -(y as f32 + 0.5 - h as f32 * 0.5) / view.focal);
+    // a ray whose length along the view direction is 1, so that its parameter is the view depth
+    let dir = [0, 1, 2].map(|k| view.r[k] * dx + view.u[k] * dy + view.f[k]);
+    let mut best: Option<(f32, u32)> = None;
+    for t in tris.iter().filter(|t| !t.alpha) {
+        let (p0, p1, p2) = (t.v[0].pos, t.v[1].pos, t.v[2].pos);
+        let (e1, e2) = (sub(p1, p0), sub(p2, p0));
+        let pv = cross(dir, e2);
+        let det = dot(e1, pv);
+        if det.abs() < 1e-12 {
+            continue;
+        }
+        let inv = 1.0 / det;
+        let tv = sub(view.eye, p0);
+        let b1 = dot(tv, pv) * inv;
+        if !(0.0..=1.0).contains(&b1) {
+            continue;
+        }
+        let qv = cross(tv, e1);
+        let b2 = dot(dir, qv) * inv;
+        if b2 < 0.0 || b1 + b2 > 1.0 {
+            continue;
+        }
+        let depth = dot(e2, qv) * inv;
+        if depth < view.near || best.is_some_and(|(d, _)| depth >= d) {
+            continue;
+        }
+        let b0 = 1.0 - b1 - b2;
+        let w3 = [b0, b1, b2];
+        let alpha = |k: usize| t.v[k].color.unwrap_or(t.diffuse)[3] as f32 / 255.0;
+        let mut a = w3[0] * alpha(0) + w3[1] * alpha(1) + w3[2] * alpha(2);
+        if opt.textures
+            && let Some(tex) = t.tex.and_then(|i| textures.get(i as usize)).and_then(|o| o.as_deref())
+        {
+            let uv = |c: usize| w3[0] * t.v[0].uv[c] + w3[1] * t.v[1].uv[c] + w3[2] * t.v[2].uv[c];
+            a *= sample(tex, uv(0), uv(1), t.tex_attr)[3];
+        }
+        if a < 0.3 {
+            continue;
+        }
+        let id = if opt.pick_drawn {
+            t.owner as u32
+        } else {
+            let k = if b0 >= b1 && b0 >= b2 { 0 } else if b1 >= b2 { 1 } else { 2 };
+            t.v[k].node as u32
+        };
+        best = Some((depth, id));
+    }
+    best.map(|(_, id)| id)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ninja::pose::Vert;
+
+    fn tri(p: [[f32; 3]; 3], owner: u16) -> Tri {
+        let v = |pos: [f32; 3]| Vert { pos, nrm: [0.0, 0.0, 1.0], uv: [0.0, 0.0], color: None, mark: 0.0, node: owner };
+        Tri { v: [v(p[0]), v(p[1]), v(p[2])], tex: None, tex_attr: 0, diffuse: [200, 200, 200, 255], alpha: false, owner }
+    }
+
+    /// The ray picks what the CPU renderer writes into its id buffer, and the matrix places points where
+    /// the renderer does.
+    #[test]
+    fn pick_and_matrix_agree_with_the_renderer() {
+        // two squares, one in front of the other, and one off to the side
+        let mut tris = Vec::new();
+        for (z, x, owner) in [(0.0, 0.0, 1u16), (-20.0, 0.0, 2), (0.0, 40.0, 3)] {
+            let (a, b, c, d) = ([x - 10.0, -10.0, z], [x + 10.0, -10.0, z], [x + 10.0, 10.0, z], [x - 10.0, 10.0, z]);
+            tris.push(tri([a, b, c], owner));
+            tris.push(tri([a, c, d], owner));
+        }
+        let cam = Camera { yaw: 0.3, pitch: 0.2, dist: 90.0, target: [10.0, 0.0, 0.0], fov_y: 40f32.to_radians() };
+        let (w, h) = (96, 64);
+        let opt = Options { pick_drawn: true, ..Options::default() };
+        let frame = render(&tris, &[], &cam, w, h, opt);
+        let mut differ = 0;
+        for y in 0..h {
+            for x in 0..w {
+                let ids = frame.ids[y * w + x];
+                let ray = pick(&tris, &[], &cam, w, h, x, y, opt).unwrap_or(NO_OBJECT);
+                differ += (ids != ray) as usize;
+            }
+        }
+        // only pixels on an edge may disagree
+        assert!(differ < w * h / 50, "{differ} pixels differ");
+        let m = cam.view_proj(w as f32, h as f32);
+        let view = View::new(&cam, w, h);
+        for p in [[0.0, 0.0, 0.0], [40.0, 10.0, -20.0]] {
+            let c = [0, 1, 2, 3].map(|r| m[0][r] * p[0] + m[1][r] * p[1] + m[2][r] * p[2] + m[3][r]);
+            let (sx, sy) = view.screen(view.to_view(p));
+            let (nx, ny) = ((c[0] / c[3] + 1.0) * 0.5 * w as f32, (1.0 - c[1] / c[3]) * 0.5 * h as f32);
+            assert!((sx - nx).abs() < 1e-3 && (sy - ny).abs() < 1e-3);
+            assert!(c[2] / c[3] > 0.0 && c[2] / c[3] <= 1.0);
         }
     }
 }

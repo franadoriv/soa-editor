@@ -114,14 +114,14 @@ s32 padHasRumbleMotor(s32 channel)
     return channel == 0 ? lbl_80311C30.motorAvailable : 0;
 }
 
-static inline f32 Unk_801D6C3C_loadByte(register const s8 *quantized)
+static inline f32 padInlineLoadByte(register const s8 *quantized)
 {
     register f32 value;
     asm { psq_l value, 0(quantized), 1, 4 }
     return value;
 }
 
-static inline s16 Unk_801D6C3C_convert(register f32 value)
+static inline s16 padInlineConvert(register f32 value)
 {
     s8 byte;
     register s8 *quantized = &byte;
@@ -164,13 +164,13 @@ void padUpdateControllerState(void)
                     }
                 }
             }
-            x = Unk_801D6C3C_loadByte(&current->stickX);
-            y = Unk_801D6C3C_loadByte(&current->stickY);
+            x = padInlineLoadByte(&current->stickX);
+            y = padInlineLoadByte(&current->stickY);
             x = padStickOutputScale[0] * (x / padStickInputScale[0]);
             y = padNegativeOne[0] * y;
             y = padStickOutputScale[0] * (y / padStickInputScale[0]);
-            state->unk14 = Unk_801D6C3C_convert(x);
-            state->unk16 = Unk_801D6C3C_convert(y);
+            state->unk14 = padInlineConvert(x);
+            state->unk16 = padInlineConvert(y);
             ((s16 *)state->unk18)[0] = current->substickX;
             ((s16 *)state->unk18)[1] = current->substickY;
             ((s16 *)state->unk10)[1] = current->triggerLeft;
@@ -253,7 +253,7 @@ void padInitInputBuffers(void)
     memset(rumbleState, 0, 0x1C);
 }
 
-static inline f32 Unk_801D6C3C_loadShort(register const s16 *quantized)
+static inline f32 padInlineLoadShort(register const s16 *quantized)
 {
     register f32 value;
     asm { psq_l value, 0(quantized), 1, 5 }
@@ -269,7 +269,7 @@ f32 controllerGetStickMagnitude(s32 controllerIndex, s32 deadzone)
         return padZero[0];
     }
     squaredLength = state->unk14 * state->unk14 + state->unk16 * state->unk16;
-    return fn_80291A5C(Unk_801D6C3C_loadShort(&squaredLength));
+    return fn_80291A5C(padInlineLoadShort(&squaredLength));
 }
 
 /* NON_MATCHING: controllerGetStickAngle - Absolute-value expansion and axis register allocation retain different instructions; signed axes and the angle cast are preserved. */
@@ -285,7 +285,7 @@ s32 controllerGetStickAngle(s32 controllerIndex, s32 deadzone)
     if (__abs(x) < deadzone && __abs(y) < deadzone) {
         return -2;
     }
-    return ((s32)(padRadiansToAngleUnits[0] * (f32)atan2(Unk_801D6C3C_loadShort(&x), Unk_801D6C3C_loadShort(&y))) - 0x8000) & 0xFFFF;
+    return ((s32)(padRadiansToAngleUnits[0] * (f32)atan2(padInlineLoadShort(&x), padInlineLoadShort(&y))) - 0x8000) & 0xFFFF;
 }
 
 #pragma dont_inline on

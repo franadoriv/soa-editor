@@ -1,15 +1,15 @@
 #include "game/model/motion_uv_and_moonfish.h"
 #include "game/task.h"
+#include "game/system/game_state.h"
 
-extern E4C70GameState lbl_8030B7F4;
-extern const E4C70Item20 lbl_802C5790[];
-extern const E4C70Item28 lbl_802C6190[];
-extern const E4C70Item28 lbl_802C6E10[];
-extern const E4C70Item24A lbl_802C7C34[];
-extern const E4C70Item16 lbl_802C8774[];
-extern const E4C70Item24B lbl_802D7E4C[];
-extern const E4C70Item28B lbl_802D83EC[];
-extern const E4C70Item24C lbl_802D8A2C[];
+extern const WeaponRecord lbl_802C5790[];
+extern const EquipmentRecord lbl_802C6190[];
+extern const EquipmentRecord lbl_802C6E10[];
+extern const UsableItemRecord lbl_802C7C34[];
+extern const KeyItemRecord lbl_802C8774[];
+extern const ShipWeaponRecord lbl_802D7E4C[];
+extern const ShipAccessoryRecord lbl_802D83EC[];
+extern const ShipItemRecord lbl_802D8A2C[];
 extern const s8 lbl_802D4600[];
 extern void *lbl_802F6918[];
 extern const s16 lbl_802D4618[8];
@@ -56,7 +56,7 @@ void inventorySpendAbilityUpgradeItems(s8 count);
 
 s32 inventoryGetAbilityUpgradeItemCount(void);
 
-s32 effectGetValueForKind(const E4C70Effect *effect, s32 kind);
+s32 effectGetValueForKind(const ItemEffect *effect, s32 kind);
 
 /* [V] qsort callback at menuBuildSpecialAbilityList compares signed halfwords at +0xA. */
 typedef struct menuSortRecord {
@@ -657,7 +657,7 @@ extern void fn_80296EEC(s32, s32, s32);
 
 /* [V] The six rotation cases preserve the explicit zero arguments and the
  * inverse word rotations, including unsigned negation at INT_MIN. */
-static void e4c70Transform(actorWork *actor)
+static void actorHelperTransform(actorWork *actor)
 {
     u32 x = actor->angles[0], y = actor->angles[1], z = actor->angles[2];
     njTranslate(0, actor->translation[0], actor->translation[1], actor->translation[2]);
@@ -685,7 +685,7 @@ static void e4c70Transform(actorWork *actor)
     njScale(0, actor->scale[0], actor->scale[1], actor->scale[2]);
 }
 
-static void e4c70MaterialMode(actorWork *actor, s32 mode)
+static void actorDrawMaterialMode(actorWork *actor, s32 mode)
 {
     if (actor->modelData != 0 && actor->modelData->header->count > 4 &&
         (actor->modelData->header->flags & 1)) fn_80296EEC(1, 3, mode);
@@ -699,7 +699,7 @@ void actorDrawOrRecordModel(s32 mode, actorWork *actor);
 
 /* [V] The unsigned frame-count conversion is rounded to f32 before the
  * comparison, and subtraction of one wraps as an unsigned word. */
-static f32 e4c70Frame(f32 frame, u32 count)
+static f32 actorDrawFrame(f32 frame, u32 count)
 {
     if (frame >= (f32)count) return (f32)(count - 1U);
     if (frame < 0.0f) return 0.0f;
@@ -719,7 +719,7 @@ void actorDrawTextureRange(actorWork *actor, u8 texture, u8 frame);
 
 /* [V] A track contains signed command indices followed by signed coordinate
  * pairs; even zero strip/vertex counts take one iteration in the original. */
-static s16 e4c70TrackShift(modelUvSnapshot *snapshot, s32 axis, u32 delta, BOOL detect)
+static s16 moonfishTrackShift(modelUvSnapshot *snapshot, s32 axis, u32 delta, BOOL detect)
 {
     s32 tracks = snapshot->trackCount;
     modelUvSnapshotTrack *track = snapshot->tracks;
@@ -754,15 +754,15 @@ static s16 e4c70TrackShift(modelUvSnapshot *snapshot, s32 axis, u32 delta, BOOL 
 /* NON_MATCHING: modelUvSnapshotShiftV - pass 1: typed track/coordinate traversal and shared shift helper replace two duplicated passes. */
 void modelUvSnapshotShiftV(modelUvSnapshot *snapshot, s32 delta)
 {
-    s16 overflow = e4c70TrackShift(snapshot, 1, (u32)delta, 1);
-    if (overflow != 0) e4c70TrackShift(snapshot, 1, overflow < 0x4000 ? 0x4000U : 0xFFFFC000U, 0);
+    s16 overflow = moonfishTrackShift(snapshot, 1, (u32)delta, 1);
+    if (overflow != 0) moonfishTrackShift(snapshot, 1, overflow < 0x4000 ? 0x4000U : 0xFFFFC000U, 0);
 }
 
 /* NON_MATCHING: modelUvSnapshotShiftU - pass 1: typed track/coordinate traversal and shared shift helper replace two duplicated passes. */
 void modelUvSnapshotShiftU(modelUvSnapshot *snapshot, s32 delta)
 {
-    s16 overflow = e4c70TrackShift(snapshot, 0, (u32)delta, 1);
-    if (overflow != 0) e4c70TrackShift(snapshot, 0, overflow < 0x4000 ? 0x4000U : 0xFFFFC000U, 0);
+    s16 overflow = moonfishTrackShift(snapshot, 0, (u32)delta, 1);
+    if (overflow != 0) moonfishTrackShift(snapshot, 0, overflow < 0x4000 ? 0x4000U : 0xFFFFC000U, 0);
 }
 
 extern void DCStoreRangeNoSync(void *, u32);
@@ -893,8 +893,8 @@ void characterRebuildFromExperience(s32);
 s32 characterSetExperienceAndLevelUp(s32, u32);
 void characterSetSkillExperience(s32, s32, s32);
 
-static E4C70Party *e4c70Active(void) { return (E4C70Party *)lbl_8030B7F4.party; }
-static void e4c70Flag(u32 bit, BOOL value)
+static PartyRecord *inventoryActive(void) { return (PartyRecord *)gameState.party; }
+static void inventoryFlag(u32 bit, BOOL value)
 {
     if (value) lbl_80310B3C[bit >> 5] |= 1U << (bit & 31);
     else lbl_80310B3C[bit >> 5] &= ~(1U << (bit & 31));
@@ -904,7 +904,7 @@ const playerRankRecord *playerGetRankRecord(void);
 
 void characterInitFromTemplate(s32 index);
 
-void partyResetData(E4C70Party *party);
+void partyResetData(PartyRecord *party);
 
 void characterSetSkillExperience(s32 index, s32 skill, s32 experience);
 
@@ -918,30 +918,30 @@ BOOL partyRemoveMemberAndClearSecondaryEquipment(s32 index);
 
 BOOL partyAddMemberFromTemplate(s32 index);
 
-BOOL characterHasLearnedSkill(const E4C70Character *character, s8 skill);
+BOOL characterHasLearnedSkill(const CharacterRecord *character, s8 skill);
 
-typedef struct E4C70ResourceEntry { s32 id; u32 offset; } E4C70ResourceEntry;
-typedef struct E4C70ResourceGroup { s16 id; s8 members[8]; } E4C70ResourceGroup;
-typedef struct E4C70Resources { E4C70ResourceEntry entries[84]; E4C70ResourceGroup groups[1]; } E4C70Resources;
-typedef struct E4C70Resource { u8 prefix[0x15]; u8 kind; } E4C70Resource;
-extern E4C70Resources *lbl_803474B8;
+typedef struct ResourceEntry { s32 id; u32 offset; } ResourceEntry;
+typedef struct ResourceGroup { s16 id; s8 members[8]; } ResourceGroup;
+typedef struct ResourceTable { ResourceEntry entries[84]; ResourceGroup groups[1]; } ResourceTable;
+typedef struct ResourceRecord { u8 prefix[0x15]; u8 kind; } ResourceRecord;
+extern ResourceTable *lbl_803474B8;
 extern const char lbl_802D468C[];
 extern void debugPrintf(const char *, ...);
 
 BOOL fn_801F53A4(s32 group);
 
-static s16 e4c70EquipmentEffect(E4C70Character *character, s32 kind)
+static s16 inventoryEquipmentEffect(CharacterRecord *character, s32 kind)
 {
     s16 total = 0;
-    if (character->equipment0 != -1) total = (s16)itemGetEffectValue(character->equipment0, kind);
-    if (character->equipment1 != -1) total = (s16)((u32)(s32)total + (u32)itemGetEffectValue(character->equipment1, kind));
-    if (character->equipment2 != -1) total = (s16)((u32)(s32)total + (u32)itemGetEffectValue(character->equipment2, kind));
+    if (character->weaponId != -1) total = (s16)itemGetEffectValue(character->weaponId, kind);
+    if (character->armorId != -1) total = (s16)((u32)(s32)total + (u32)itemGetEffectValue(character->armorId, kind));
+    if (character->accessoryId != -1) total = (s16)((u32)(s32)total + (u32)itemGetEffectValue(character->accessoryId, kind));
     return total;
 }
 
 void characterCalcBattleStats(characterDerivedStats *derived, s32 index);
 
-static BOOL e4c70HasEffect(const E4C70Effect *effects, u8 kind)
+static BOOL inventoryHasEffect(const ItemEffect *effects, u8 kind)
 {
     s32 i;
     for (i = 0; i < 4; ++i) if ((u8)effects[i].kind == kind) return 1;
@@ -966,7 +966,7 @@ void partySwapActiveWithBackup(void);
 
 void characterEvolveWeapon(s32 item);
 
-static u32 e4c70WordShift(u32 value, u32 amount)
+static u32 inventoryWordShift(u32 value, u32 amount)
 {
     return (amount & 32) ? 0 : value << (amount & 31);
 }
@@ -1014,7 +1014,7 @@ typedef struct playerRankProgress {
     u8 override69; u8 reserved6A[2]; u8 achievement6C; s8 achievement6D;
 } playerRankProgress;
 extern playerRankProgress lbl_80310A1C;
-static void e4c70MenuClear(menuItemList *menu, BOOL keys)
+static void inventoryMenuClear(menuItemList *menu, BOOL keys)
 {
     s32 i;
     for (i = 0; i < 6; ++i) {
@@ -1025,16 +1025,16 @@ static void e4c70MenuClear(menuItemList *menu, BOOL keys)
         menu->rows[i].text = 0;
     }
 }
-static void e4c70MenuSort(menuItemList *menu)
+static void inventoryMenuSort(menuItemList *menu)
 {
     qsort(menu->rows, 6, 0x14, (s32 (*)(const void *, const void *))sortRecordCompareByKey);
 }
 
-void menuFillEquipmentItemPage(menuItemList *menu, const E4C70InventoryEntry *entries, s32 capacity, s32 type);
+void menuFillEquipmentItemPage(menuItemList *menu, const InventoryEntry *entries, s32 capacity, s32 type);
 
 void menuBuildEquipmentItemList(menuItemList *menu);
 
-void menuFillInventoryPageRows(menuItemList *menu, const E4C70InventoryEntry *entries, s32 capacity, s32 type);
+void menuFillInventoryPageRows(menuItemList *menu, const InventoryEntry *entries, s32 capacity, s32 type);
 
 void menuBuildLearnedSpellList(menuItemList *menu);
 
@@ -1045,7 +1045,7 @@ void spellApplyHeal(s32 source, s32 target, s32 spellIndex);
 void menuBuildInventoryItemList(menuItemList *menu);
 
 extern void shipRecalcStats(void);
-static void e4c70Consume(s16 item, s8 chance)
+static void inventoryConsume(s16 item, s8 chance)
 {
     /* rand is exactly 0..32767; constant divisor 100 cannot overflow. */
     if (chance != 0 && chance > rand() % 100) inventoryRemoveItem(item);
@@ -1053,24 +1053,24 @@ static void e4c70Consume(s16 item, s8 chance)
 
 BOOL itemApplyShipConsumableEffect(s32 itemWord, s16 effect);
 
-static void e4c70Restore(E4C70Character *character, const E4C70Item24A *record, BOOL hp, BOOL mp)
+static void inventoryRestore(CharacterRecord *character, const UsableItemRecord *record, BOOL hp, BOOL mp)
 {
     if (hp) {
         switch (record->effect) {
         case 0x32: case 0x1F:
-            character->current = (s16)(character->current + record->amount);
-            if (character->current > character->maximum) character->current = character->maximum;
+            character->currentHp = (s16)(character->currentHp + record->amount);
+            if (character->currentHp > character->maximumHp) character->currentHp = character->maximumHp;
             break;
-        case 0x33: case 0x20: character->current = character->maximum; break;
+        case 0x33: case 0x20: character->currentHp = character->maximumHp; break;
         }
     }
     if (mp) {
         switch (record->effect) {
         case 0x32: case 0x30:
-            character->currentMP = (s8)((u8)character->currentMP + record->amount);
-            if (character->currentMP > character->maximumMP) character->currentMP = character->maximumMP;
+            character->currentMp = (s8)((u8)character->currentMp + record->amount);
+            if (character->currentMp > character->maximumMp) character->currentMp = character->maximumMp;
             break;
-        case 0x33: case 0x31: character->currentMP = character->maximumMP; break;
+        case 0x33: case 0x31: character->currentMp = character->maximumMp; break;
         }
     }
 }
@@ -1086,7 +1086,7 @@ extern characterProgressionTables lbl_80313B20;
 extern void shipResetData(void);
 void partyInitNewGameState(void);
 
-static BOOL e4c70FlagTest(u32 bit) { return (lbl_80310B3C[bit >> 5] & (1U << (bit & 31))) != 0; }
+static BOOL inventoryFlagTest(u32 bit) { return (lbl_80310B3C[bit >> 5] & (1U << (bit & 31))) != 0; }
 s32 playerCalcRank(void);
 
 typedef struct moonfishCatchDialog { u32 state, spare; const void *data; } moonfishCatchDialog;
@@ -1147,15 +1147,15 @@ void moonfishUpdateProximitySounds(actorWork *actor, s32 playerDistance);
 void moonfishUpdateColorCycle(actorWork *actor, s32 slow);
 #pragma fp_contract on
 
-typedef struct E4C70Line { f32 (*positions)[3]; u8 *color; u32 *unused; u32 count; } E4C70Line;
-extern void fn_802AA2F0(E4C70Line *, s32, u32);
+typedef struct LineDrawRequest { f32 (*positions)[3]; u8 *color; u32 *unused; u32 count; } LineDrawRequest;
+extern void fn_802AA2F0(LineDrawRequest *, s32, u32);
 void moonfishDrawCaptureBeamLine(const f32 *from, const f32 *to);
 
 extern f32 __fmadds(f32, f32, f32), __fnmsubs(f32, f32, f32);
 extern f64 __fmadd(f64, f64, f64), __fnmsub(f64, f64, f64);
 extern void colliderUpdateWorldShapes(void *);
 extern void *colliderFindHitByMaskAndNotify(u32, void *);
-static f32 e4c70PlayerDistance(actorWork *actor)
+static f32 moonfishPlayerDistance(actorWork *actor)
 {
     f32 player[3], origin[3];
     s32 i;
@@ -1163,12 +1163,12 @@ static f32 e4c70PlayerDistance(actorWork *actor)
     for (i = 0; i < 3; ++i) origin[i] = actor->origin[i];
     return fn_80290008(player, origin);
 }
-static BOOL e4c70ParentDead(UnkTask *task)
+static BOOL moonfishParentDead(UnkTask *task)
 {
     if (task->unk8->unk18 & 0x40) { task->unk18 |= 0x40; return 1; }
     return 0;
 }
-static void e4c70FaceCamera(actorWork *actor)
+static void moonfishFaceCamera(actorWork *actor)
 {
     actorModelAngles angles;
     vecAnglesFromDirection(&angles, lbl_803119E0.direction);
@@ -1184,11 +1184,11 @@ void moonfishUpdatePulseParticle(UnkTask *task)
     actorWork *actor;
     f32 distance;
     s32 i;
-    if (e4c70ParentDead(task)) return;
+    if (moonfishParentDead(task)) return;
     actor = task->unk24;
-    distance = e4c70PlayerDistance(actor);
+    distance = moonfishPlayerDistance(actor);
     actor = task->unk24;
-    e4c70FaceCamera(actor);
+    moonfishFaceCamera(actor);
     actor->translation[1] = lbl_803139B4[actor->objectIndex].y + lbl_8031384C[actor->objectIndex].y;
     actor->translation[0] = lbl_803139B4[actor->objectIndex].x + lbl_8031384C[actor->objectIndex].x;
     actor->translation[2] = lbl_803139B4[actor->objectIndex].z + lbl_8031384C[actor->objectIndex].z;
@@ -1211,7 +1211,7 @@ void moonfishUpdatePulseParticle(UnkTask *task)
     } else {
         actor->hidden = 0;
         if (lbl_80347794 == 0) actorDrawMotion(actor);
-        else if (e4c70PlayerDistance(actor) < (f32)actor->modelData->header->nearDistance || lbl_80347778 != 0) actorDrawMotion(actor);
+        else if (moonfishPlayerDistance(actor) < (f32)actor->modelData->header->nearDistance || lbl_80347778 != 0) actorDrawMotion(actor);
     }
 }
 
@@ -1221,7 +1221,7 @@ void moonfishUpdateFallingParticle(UnkTask *task)
     actorWork *actor;
     f32 size, angle, radius, height, random;
     s32 i;
-    if (e4c70ParentDead(task)) return;
+    if (moonfishParentDead(task)) return;
     actor = task->unk24;
     switch (actor->state) {
     case 0:
@@ -1252,7 +1252,7 @@ void moonfishUpdateFallingParticle(UnkTask *task)
             actor->color[0] = 0.0f;
             actor->state = lbl_8034779C == 1 ? 2 : 0;
         }
-        e4c70FaceCamera(actor);
+        moonfishFaceCamera(actor);
         actorDrawMotion(actor);
         if (actor->desiredMotion < 4) for (i = 0; i < 3; ++i) actor->scale[i] = actor->scale[i] + 0.05f;
         else for (i = 0; i < 3; ++i) actor->scale[i] = actor->scale[i] - 0.05f;
@@ -1266,7 +1266,7 @@ void moonfishUpdateFallingParticle(UnkTask *task)
     }
 }
 
-static void e4c70CameraSweep(actorWork *actor, s8 phase)
+static void moonfishCameraSweep(actorWork *actor, s8 phase)
 {
     f32 angle = (f32)((3.14 * (f64)actor->phaseAngle) / 180.0);
     f32 amount = (f32)(0.5 * sin((f64)angle));
@@ -1285,14 +1285,14 @@ void moonfishUpdateCameraAttachment(UnkTask *task);
 #pragma fp_contract on
 
 extern u32 fldActorPickBiasedOctant(actorWork *, u8);
-static void e4c70Motion(actorWork *actor, u16 motion)
+static void actorHelperMotion(actorWork *actor, u16 motion)
 {
     if (actor != 0 && actor->motionIndex != motion) {
         actor->motionIndex = motion;
         animStartMotion(actor, actor->motionIndex);
     }
 }
-static BOOL e4c70Idle(actorWork *actor)
+static BOOL moonfishIdle(actorWork *actor)
 {
     u8 motion = 0;
     s32 i;
@@ -1300,16 +1300,16 @@ static BOOL e4c70Idle(actorWork *actor)
     if (motion == 0) return 0;
     for (i = 0; i < 3; ++i) actor->velocity[i] = 0.0f;
     for (i = 0; i < 3; ++i) actor->previousPosition[i] = actor->translation[i];
-    e4c70Motion(actor, motion);
+    actorHelperMotion(actor, motion);
     return 1;
 }
-static BOOL e4c70AtRadius(actorWork *actor)
+static BOOL moonfishAtRadius(actorWork *actor)
 {
     if (fldActorHasParameterCount(actor, 15) && (f32)actor->modelData->header->radius != 0.0f)
         return vec3DistanceOrZero(actor->translation, actor->modelData->origin) >= (f32)actor->modelData->header->radius;
     return 0;
 }
-static u8 e4c70Octant(u32 target, u32 base)
+static u8 actorHelperOctant(u32 target, u32 base)
 {
     /* Original subf/addi wrap before srawi/addze (signed /8192). All
      * constant divisors here are positive and cannot overflow. */
@@ -1318,36 +1318,36 @@ static u8 e4c70Octant(u32 target, u32 base)
     if (octant < 0) octant += 8;
     return (u8)octant;
 }
-static u8 e4c70ModelDirection(actorWork *actor, BOOL narrow)
+static u8 moonfishModelDirection(actorWork *actor, BOOL narrow)
 {
     actorModelAngles target, base;
     u8 direction;
     if (actor == 0 || actor->modelData == 0) return 8;
     calcAnglesFromPointToPoint(actor->translation, actor->modelData->origin, &target);
     fldActorGetRecordAngles(actor, &base);
-    direction = e4c70Octant(target.y, base.y);
+    direction = actorHelperOctant(target.y, base.y);
     return narrow ? (u8)pickRandomDirectionWithinRadius(actor, direction, 1) : (u8)fldActorPickBiasedOctant(actor, direction);
 }
-static u8 e4c70TargetDirection(actorWork *actor)
+static u8 moonfishTargetDirection(actorWork *actor)
 {
     actorModelAngles base;
     u32 target = actor->targetAngle;
     fldActorGetRecordAngles(actor, &base);
-    return (u8)fldActorPickBiasedOctant(actor, e4c70Octant(target, base.y));
+    return (u8)fldActorPickBiasedOctant(actor, actorHelperOctant(target, base.y));
 }
-static u32 e4c70DirectionAngle(actorWork *actor, u8 direction)
+static u32 actorHelperDirectionAngle(actorWork *actor, u8 direction)
 {
     actorModelAngles base;
     fldActorGetRecordAngles(actor, &base);
     return (u32)((s32)(base.y + ((u32)direction << 13)) % 65536);
 }
-static s16 e4c70DirectionState(actorWork *actor, u8 direction, s16 stopped, s16 moving)
+static s16 moonfishDirectionState(actorWork *actor, u8 direction, s16 stopped, s16 moving)
 {
     if (actor == 0) return 22;
     if (direction == 8) return stopped;
-    if (actor->targetAngle != e4c70DirectionAngle(actor, direction)) {
+    if (actor->targetAngle != actorHelperDirectionAngle(actor, direction)) {
         /* The reference queries the base angle again on this path. */
-        actor->targetAngle = e4c70DirectionAngle(actor, direction);
+        actor->targetAngle = actorHelperDirectionAngle(actor, direction);
         actor->nextState = (s8)moving;
         return 7;
     }
@@ -1368,33 +1368,33 @@ extern s32 njPushMatrix(const void *), fn_80291E18(s32);
 extern void njProjectScreen(const void *, const actorModelVector *, actorModelVector *);
 extern s32 cameraIsActorWithinViewAngles(moonfishCameraView *, actorWork *);
 
-static void e4c70Tick(s16 *timer) { if (*timer > 0) --*timer; }
-static void e4c70RememberPosition(actorWork *actor)
+static void moonfishTick(s16 *timer) { if (*timer > 0) --*timer; }
+static void moonfishRememberPosition(actorWork *actor)
 {
     s32 i;
     for (i = 0; i < 3; ++i) actor->previousPosition[i] = actor->translation[i];
 }
-static void e4c70StartWalk(actorWork *actor)
+static void moonfishStartWalk(actorWork *actor)
 {
     lbl_802F681C.y = actor->targetAngle;
     calcRotatedOffsetXYZ(&lbl_802F681C, actor->velocity, actor->movementSpeed);
     actor->velocity[1] = 0.0f;
-    e4c70Motion(actor, actor->desiredMotion);
+    actorHelperMotion(actor, actor->desiredMotion);
 }
-static void e4c70Walk(actorWork *actor)
+static void moonfishWalk(actorWork *actor)
 {
     s32 i;
     for (i = 0; i < 3; ++i) actor->translation[i] += actor->velocity[i];
     fldActorSyncColliderTransform(actor);
 }
-static void e4c70StartWait(actorWork *actor)
+static void moonfishStartWait(actorWork *actor)
 {
     s32 i;
-    e4c70Motion(actor, actor->desiredMotion);
+    actorHelperMotion(actor, actor->desiredMotion);
     for (i = 0; i < 3; ++i) actor->velocity[i] = 0.0f;
     actor->wait = 15;
 }
-static void e4c70Wait(actorWork *actor)
+static void moonfishWait(actorWork *actor)
 {
     s32 wait;
     actorDrawMotion(actor);
@@ -1407,14 +1407,14 @@ static void e4c70Wait(actorWork *actor)
 #pragma fp_contract off
 void moonfishUpdateMovement(actorWork *actor);
 
-static void e4c70Quadrant(const actorModelVector *screen)
+static void moonfishQuadrant(const actorModelVector *screen)
 {
     if (screen->x <= 320.0f && screen->y <= 270.0f) lbl_80347794 = 3;
     if (screen->x <= 320.0f && screen->y > 270.0f) lbl_80347794 = 4;
     if (screen->x > 320.0f && screen->y <= 270.0f) lbl_80347794 = 5;
     if (screen->x > 320.0f && screen->y > 270.0f) lbl_80347794 = 6;
 }
-static f32 e4c70CursorStep(void)
+static f32 moonfishCursorStep(void)
 {
     f32 step = (f32)lbl_8034777C / 10.0f;
     step = 5.0f * step; step *= 0.0078125f; step = 16384.0f * step; step *= 0.0078125f;
@@ -1424,7 +1424,7 @@ s32 moonfishUpdateAutoAim(actorWork *actor, f32 playerDistance);
 
 void moonfishUpdateBody(UnkTask *task);
 
-static void e4c70BeginBeam(actorWork *actor)
+static void moonfishBeginBeam(actorWork *actor)
 {
     actor->substate = 1;
     sndPlaySequence(0, 1, 0x22);
@@ -1439,18 +1439,18 @@ void moonfishUpdateCaptureBeam(UnkTask *task)
     f32 distance;
     f64 radial;
     s32 i, old;
-    if (e4c70ParentDead(task)) return;
+    if (moonfishParentDead(task)) return;
     actor = task->unk24;
-    distance = e4c70PlayerDistance(actor);
+    distance = moonfishPlayerDistance(actor);
     vecAnglesFromDirection(&angles, lbl_803119E0.direction);
     switch (actor->substate) {
     case 0:
         if (lbl_80347778 == 2) {
-            if (lbl_80347784 == 2 && actor->phase == 0) e4c70BeginBeam(actor);
+            if (lbl_80347784 == 2 && actor->phase == 0) moonfishBeginBeam(actor);
         } else if (lbl_80347440 == 1 && distance < (f32)actor->modelData->header->nearDistance &&
                    ((*lbl_80311A60)->pressed & 0x100) && lbl_803477A0.elapsedFrames == 0 && actor->phase == 0) {
             if (lbl_80347794 != 0) {
-                if (lbl_80347794 == 8) e4c70BeginBeam(actor);
+                if (lbl_80347794 == 8) moonfishBeginBeam(actor);
             } else {
                 lbl_803477A0.elapsedFrames = 1;
                 sndPlaySequence(0, 1, 3);
@@ -1489,7 +1489,7 @@ void moonfishUpdateCaptureBeam(UnkTask *task)
         if (old > 9) { actor->substate = 3; actor->phaseAngle = 0; }
         actor->frame = 0.0f; actorDrawMotion(actor); return;
     case 3:
-        if (actor->stage == 0) e4c70Motion(actor, 14);
+        if (actor->stage == 0) actorHelperMotion(actor, 14);
         if (actor->frame >= (f32)((f32)actor->motion->frameCount - 1.0f)) {
             sndPlaySequence(0, 1, 0x25); actor->frame = 0.0f;
         }
@@ -1533,24 +1533,24 @@ extern UnkTask *fldCreateObjectTask(UnkTask *, void (*)(UnkTask *));
 extern s32 texLoadTexList(void *), texListRelease(void *, s32);
 extern void spriteDrawTile(moonfishIndicatorSprite *, s32, u32, f32);
 
-static void e4c70ChildModel(UnkTask *task, actorWork *parent, moonfishModelResource *blob)
+static void moonfishChildModel(UnkTask *task, actorWork *parent, moonfishModelResource *blob)
 {
     actorWork *child = task->unk24;
     child->model = blob->model;
     child->textureList = &blob->texture;
     child->modelData = parent->modelData;
 }
-static void e4c70ChildOrigin(actorWork *child, actorWork *parent)
+static void moonfishChildOrigin(actorWork *child, actorWork *parent)
 {
     s32 i;
     for (i = 0; i < 3; ++i) child->origin[i] = parent->translation[i];
 }
-static void e4c70StopSounds(actorWork *actor)
+static void moonfishStopSounds(actorWork *actor)
 {
     if (actor->soundOn0 != 0) { sndStopHandle(actor->sound0); actor->soundOn0 = 0; }
     if (actor->soundOn1 != 0) { sndStopHandle(actor->sound1); actor->soundOn1 = 0; }
 }
-static void e4c70Indicator(actorWork *actor, u32 nearDistance)
+static void moonfishIndicator(actorWork *actor, u32 nearDistance)
 {
     moonfishIndicatorTile tile = lbl_802C47A0;
     moonfishIndicatorSprite sprite;
@@ -1587,18 +1587,18 @@ void moonfish(UnkTask *task)
         lbl_80347784 = 0;
         actor->objectIndex = (u16)(actor->modelData->header->flag - 0xAF0);
         actor->pivot[1] = 0.5f; actor->state = 0; actor->timer = 0; lbl_8034777C = 300;
-        task->unk19[0] = e4c70FlagTest(actor->modelData->header->flag) ? 8 : 1;
+        task->unk19[0] = inventoryFlagTest(actor->modelData->header->flag) ? 8 : 1;
         return;
     case 1:
         if (actor->textureList != 0) texLoadTexList(actor->textureList);
         if (actor->modelData->texture != 0) texLoadTexList(actor->modelData->texture);
-        e4c70ChildOrigin(actor, actor);
+        moonfishChildOrigin(actor, actor);
         actor->secondaryMotion = (s32)actor->modelData->motions->count > 1 ? actor->modelData->motions->entries[1] : 0;
         fldActorSetCameraPreset(0, actor);
         actor->flags74 = 0; actor->kind = 0; task->unk19[0] = 5; actor->state = 0;
         moonfishBodyTask = fldCreateObjectTask(task, moonfishUpdateBody);
-        e4c70ChildModel(moonfishBodyTask, actor, actor->modelData->resources->body);
-        e4c70Motion(moonfishBodyTask->unk24, 10);
+        moonfishChildModel(moonfishBodyTask, actor, actor->modelData->resources->body);
+        actorHelperMotion(moonfishBodyTask->unk24, 10);
         texLoadTexList(((actorWork *)moonfishBodyTask->unk24)->textureList);
         child = moonfishBodyTask->unk24;
         for (i = 0; i < 3; ++i) { child->translation[i] = actor->translation[i]; child->angles[i] = actor->angles[i]; }
@@ -1609,26 +1609,26 @@ void moonfish(UnkTask *task)
         if (fldActorHasParameterCount(child, 15)) speed = (f32)child->modelData->header->speed * 0.03f;
         child->movementSpeed = speed; child->desiredMotion = 11;
         child = moonfishBodyTask->unk24;
-        e4c70ChildOrigin(child, actor);
+        moonfishChildOrigin(child, actor);
         child->colorTimer = 0; child->colorIndex = 0; child->field230 = 0;
         child->objectIndex = (u16)(actor->modelData->header->flag - 0xAF0);
         child->drawMode = actor->drawMode;
         if (lbl_80310B3C[0x48 / 4] & 0x10) {
             childTask = fldCreateObjectTask(task, moonfishUpdateCaptureBeam);
-            e4c70ChildModel(childTask, actor, actor->modelData->resources->beam);
+            moonfishChildModel(childTask, actor, actor->modelData->resources->beam);
             texLoadTexList(((actorWork *)childTask->unk24)->textureList);
-            e4c70Motion(childTask->unk24, 14);
+            actorHelperMotion(childTask->unk24, 14);
             child = childTask->unk24;
             for (i = 0; i < 3; ++i) child->pivot[i] = 0.0f;
             child->usePivotTransform = 1; child->state = 2; child->speed = 1.0f; child->drawMode = actor->drawMode;
-            e4c70ChildOrigin(child, actor); child->substate = 0;
+            moonfishChildOrigin(child, actor); child->substate = 0;
             actor->phaseFrames = (s16)child->motion->frameCount;
             child->objectIndex = (u16)(actor->modelData->header->flag - 0xAF0);
         }
         actor->indicatorAngle = 0;
         for (i = 0; i < 4; ++i) {
             childTask = fldCreateObjectTask(task, moonfishUpdatePulseParticle);
-            e4c70ChildModel(childTask, actor, actor->modelData->resources->particle);
+            moonfishChildModel(childTask, actor, actor->modelData->resources->particle);
             child = childTask->unk24;
             child->secondaryMotion = (s32)actor->modelData->motions->count > 3 ? actor->modelData->motions->entries[3] : 0;
             texLoadTexList(child->textureList);
@@ -1636,18 +1636,18 @@ void moonfish(UnkTask *task)
             scale = __fmadds(0.4f, (f32)i, 0.5f);
             for (j = 0; j < 3; ++j) child->scale[j] = scale;
             child->state = (s16)(-5 * i); child->drawMode = actor->drawMode; child->phaseFrames = 0;
-            e4c70ChildOrigin(child, actor);
+            moonfishChildOrigin(child, actor);
             child->objectIndex = (u16)(actor->modelData->header->flag - 0xAF0);
         }
         for (i = 0; i < 30; ++i) {
             childTask = fldCreateObjectTask(task, moonfishUpdateFallingParticle);
-            e4c70ChildModel(childTask, actor, actor->modelData->resources->particle);
+            moonfishChildModel(childTask, actor, actor->modelData->resources->particle);
             child = childTask->unk24;
             child->secondaryMotion = (s32)actor->modelData->motions->count > 3 ? actor->modelData->motions->entries[3] : 0;
             texLoadTexList(child->textureList);
             child = childTask->unk24;
             child->state = 0; child->motionIndex = 0; child->desiredMotion = 0; child->drawMode = actor->drawMode;
-            e4c70ChildOrigin(child, actor);
+            moonfishChildOrigin(child, actor);
             child->objectIndex = (u16)(actor->modelData->header->flag - 0xAF0);
         }
         return;
@@ -1658,7 +1658,7 @@ void moonfish(UnkTask *task)
             cameraSetLookInputOverride(delta, 0); fldPlayerSetFirstPersonToggleLock(0); lbl_803477A0.elapsedFrames = 0;
             for (i = 0; i < 3; ++i) lbl_803136A8.scale[i] = 1.0f;
             if (actor->textureList != 0 && actor->textureList->frameCount != 0) texListRelease(actor->textureList, 0);
-            e4c70StopSounds(actor);
+            moonfishStopSounds(actor);
         }
         /* fallthrough */
     case 8:
@@ -1666,7 +1666,7 @@ void moonfish(UnkTask *task)
     case 254: return;
     default:
         scptTskUpdateActor(actor);
-        distance = e4c70PlayerDistance(actor);
+        distance = moonfishPlayerDistance(actor);
         if (lbl_80347778 != 2) {
             for (i = 0; i < 3; ++i) { lbl_803136A8.previousCameraPosition[i] = lbl_803136A8.cameraPosition[i]; lbl_803136A8.cameraPosition[i] = lbl_803119E0.position[i]; }
             if (cameraMode == 0 && lbl_80347440 == 1 &&
@@ -1678,7 +1678,7 @@ void moonfish(UnkTask *task)
                 if (old >= 15) {
                     moonfishUpdateCameraAttachment(task);
                     if (distance < (f32)actor->modelData->header->nearDistance && actor->phase == 0) {
-                        e4c70Indicator(actor, actor->modelData->header->nearDistance);
+                        moonfishIndicator(actor, actor->modelData->header->nearDistance);
                         if (actor->state == 0) lbl_80347794 = 0;
                     }
                     actor->timer = 15;
@@ -1691,7 +1691,7 @@ void moonfish(UnkTask *task)
             lbl_80347790 = 1;
             if (lbl_80347784 >= 1) moonfishUpdateCameraAttachment(task);
             if (actor->phase == 0) {
-                if (lbl_80347784 == 1) e4c70Indicator(actor, actor->modelData->header->nearDistance);
+                if (lbl_80347784 == 1) moonfishIndicator(actor, actor->modelData->header->nearDistance);
                 if (actor->state == 0) lbl_80347794 = 0;
             }
         }
@@ -1702,7 +1702,7 @@ void moonfish(UnkTask *task)
                  lbl_80347408 == 0 && distance <= (f32)actor->modelData->header->farDistance && cameraMode == 0) ||
                 (lbl_80347778 != 0 && distance <= (f32)actor->modelData->header->farDistance))
                 moonfishUpdateProximitySounds(actor, (s32)distance);
-            else e4c70StopSounds(actor);
+            else moonfishStopSounds(actor);
             actor->phaseTimer = 45;
         }
         if (distance < (f32)actor->modelData->header->nearDistance || lbl_80347778 == 2) {

@@ -75,7 +75,7 @@ typedef struct sbCameraPose {
     sbActorAngles angles;
 } sbCameraPose;
 
-typedef struct Unk_8014EF34_Scratch { u8 bytes[0x1616]; } Unk_8014EF34_Scratch;
+typedef struct sbPresentationScratch { u8 bytes[0x1616]; } sbPresentationScratch;
 
 #ifdef __MWERKS__
 typedef char sbWeaponLayoutStateSize[sizeof(sbWeaponLayoutState) == 0xA8 ? 1 : -1];

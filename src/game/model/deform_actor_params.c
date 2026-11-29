@@ -139,4 +139,4 @@ void deformActorCreateDefaultWave(deformActorWork *work)
 #ifdef __MWERKS__
 __declspec(section ".sdata2")
 #endif
-const f32 unk_8009B58C_poolTail = 0.0f;
+const f32 deformActorParamsPoolTail = 0.0f;

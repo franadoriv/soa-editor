@@ -1,8 +1,8 @@
 #include "game/field/fld_item_proximity.h"
+#include "game/system/game_state.h"
 
 extern fldProximityCueTables lbl_802B1B50;
 extern fldProximitySpriteTiles lbl_802B1B70;
-extern fldProximityGameState lbl_8030B7F4;
 extern fldProximityDialogState lbl_8030CEA0;
 extern fldProximityActorWork *lbl_80347450;
 extern fldProximityInputState *lbl_80311A60[];
@@ -87,7 +87,7 @@ void esahaiti(UnkTask *task)
         break;
     case 2:
     case 0xFF:
-        lbl_8030B7F4.proximityLevel = 0;
+        gameState.proximityLevel = 0;
         scptTskReleaseActor(work);
         mapReleaseTaskRecordAndCollider(task);
         break;
@@ -108,7 +108,7 @@ s32 fldUpdateItemProximityCue(fldProximityActorWork *player, fldProximityActorWo
 
     if (lbl_80347648 == 0) {
         lbl_80347648 = 1;
-        lbl_8030B7F4.proximityLevel = 0;
+        gameState.proximityLevel = 0;
         lbl_80310B3C[0x88 / 4] &= ~0x80U;
     }
     parameters = work->resource->parameters;
@@ -122,7 +122,7 @@ s32 fldUpdateItemProximityCue(fldProximityActorWork *player, fldProximityActorWo
     work->playerDistance = distance;
     work->distanceStep = scale;
     if (distance < 2.0f * scale) {
-        lbl_8030B7F4.proximityLevel = 1;
+        gameState.proximityLevel = 1;
         lbl_80310B3C[0x88 / 4] |= 0x80;
         sprite.angle = 0;
         sprite.textureList = work->resource->textureList;
@@ -145,7 +145,7 @@ s32 fldUpdateItemProximityCue(fldProximityActorWork *player, fldProximityActorWo
             work->soundDelayJitter = (s16)((s16)rand() % 20);
         }
     } else if (distance < 4.0f * scale) {
-        lbl_8030B7F4.proximityLevel = 2;
+        gameState.proximityLevel = 2;
         if (work->soundTimer > 50 - work->soundDelayJitter &&
             lbl_8030CEA0.dialogActive == 0 && lbl_80347408 == 0) {
             work->soundHandle = sndPlaySequence(0, 1, 0x26);
@@ -154,7 +154,7 @@ s32 fldUpdateItemProximityCue(fldProximityActorWork *player, fldProximityActorWo
             if (rand() % 5 == 0) work->soundDelayJitter = (s16)((s16)rand() % 20 + 20);
         }
     } else if (distance < 7.0f * scale) {
-        lbl_8030B7F4.proximityLevel = 3;
+        gameState.proximityLevel = 3;
         if (work->soundTimer > 70 - work->soundDelayJitter &&
             lbl_8030CEA0.dialogActive == 0 && lbl_80347408 == 0) {
             work->soundHandle = sndPlaySequence(0, 1, 0x26);
@@ -163,7 +163,7 @@ s32 fldUpdateItemProximityCue(fldProximityActorWork *player, fldProximityActorWo
             if (rand() % 5 == 0) work->soundDelayJitter = (s16)((s16)rand() % 20 + 40);
         }
     } else if (distance < 10.0f * scale) {
-        lbl_8030B7F4.proximityLevel = 4;
+        gameState.proximityLevel = 4;
         if (work->soundTimer > 90 - work->soundDelayJitter &&
             lbl_8030CEA0.dialogActive == 0 && lbl_80347408 == 0) {
             work->soundHandle = sndPlaySequence(0, 1, 0x26);

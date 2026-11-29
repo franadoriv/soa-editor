@@ -1,4 +1,5 @@
 #include "game/status_menu/status_menu_equipment_list.h"
+#include "game/system/game_state.h"
 
 #pragma dont_inline on
 
@@ -12,7 +13,6 @@ typedef worldMapSpriteImageView Sprite;
 
 extern Context lbl_80306F88;
 extern Menu lbl_80307638[22];
-extern statusMenuEquipmentPlayerView lbl_8030B7F4;
 extern UnkTask *lbl_8034710C;
 extern void *lbl_80347154;
 extern s32 lbl_80347110,lbl_80347128;
@@ -39,11 +39,10 @@ extern const f32 statusMenuEquipmentListHelpHiddenX,statusMenuEquipmentListHelpH
 
 #define C lbl_80306F88
 #define S lbl_80307638
-#define PLAYER lbl_8030B7F4
 #define M (*(Menu **)lbl_8034710C->unk24)
 #define W(index) ((Widget *)C.widgetTasks[index]->unk24)
 #define A(index) (&W(index)->transform.animation)
-#define ACTOR (PLAYER.fields.partyRoster[S[1].selectionIndex])
+#define ACTOR (gameState.party[S[1].selectionIndex])
 #define INPUT(code) inputGetButtonPressWithRepeat(lbl_80347154,code)
 #define MOVE(animation,mode,x,y,command,delay) do { \
     menuAnimSetMoveTarget(animation,6,mode,x,y); animSetStateAndDelay(animation,command,delay); \
@@ -64,10 +63,10 @@ void statusMenuApplyEquipmentListSelection(void)
     Result pageResult;
     Menu *menuStates=S;
     Menu *menu=M;
-    Person *character=&PLAYER.entries[PLAYER.fields.partyRoster[menuStates[1].selectionIndex]];
+    Person *character=(Person *)(&gameState.characters[gameState.party[menuStates[1].selectionIndex]]);
     Animation *animation;
     s32 itemId;
-    statusMenuQueryListPage(&pageResult,PLAYER.fields.partyRoster[menuStates[1].selectionIndex],menuStates[8].selectionIndex+1,menu->pageIndex,3);
+    statusMenuQueryListPage(&pageResult,gameState.party[menuStates[1].selectionIndex],menuStates[8].selectionIndex+1,menu->pageIndex,3);
     itemId=pageResult.rows[menu->selectionIndex].entryId;
     switch(menuStates[8].selectionIndex+1) {
     case 1:
@@ -112,7 +111,7 @@ s32 statusMenuUpdateEquipmentList(void)
     switch(context->menuPhases[9]) {
     case 0: case 1:
         statusMenuInitEquipmentListSelection(); statusMenuShowEquipmentListWidgets();
-        index=menuStates[8].selectionIndex; partyRoster=PLAYER.fields.partyRoster;
+        index=menuStates[8].selectionIndex; partyRoster=gameState.party;
         statusMenuInitDisplayList(W(index+67)->config,partyRoster[menuStates[1].selectionIndex],(s8)(index+1),3,0);
         statusMenuInitWeaponElementSelector(W(95)->config,menu);
         characterId=partyRoster[menuStates[1].selectionIndex];
@@ -185,7 +184,7 @@ s32 statusMenuHandleEquipmentListInput(void)
     Result pageResult;
     s32 pageCount,entryCount;
     Menu *menuStates=S;
-    s8 *partyRoster=PLAYER.fields.partyRoster;
+    s8 *partyRoster=gameState.party;
     Menu *menu=M;
     s32 characterId=partyRoster[menuStates[1].selectionIndex];
     entryCount=statusMenuCountListPageEntries(characterId,(s8)(menuStates[8].selectionIndex+1),3,(s8)menu->pageIndex);
@@ -338,8 +337,8 @@ void statusMenuInitEquipmentListSelection(void)
     /* [V] This scan's resulting index is unused in the complete reference. */
     for(elementIndex=0;elementIndex<6;elementIndex++) switch(test_mask(menu->enabledCategoryMask,elementIndex)) { case 1: goto scan_done; }
 scan_done:
-    partyRoster=PLAYER.fields.partyRoster;
-    menu->categoryIndex=PLAYER.entries[partyRoster[menuStates[1].selectionIndex]].weaponElement; menu->pageIndex=0;
+    partyRoster=gameState.party;
+    menu->categoryIndex=((s8)gameState.characters[partyRoster[menuStates[1].selectionIndex]].weaponElement); menu->pageIndex=0;
     statusMenuQueryListPage(&pageResult,partyRoster[menuStates[1].selectionIndex],menuStates[8].selectionIndex+1,menu->pageIndex,3);
     menu->unk4C=(s8)pageResult.listMode;
     statusMenuSetControlFlags(menu,1,0,0,0,1);

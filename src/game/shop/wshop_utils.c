@@ -1,4 +1,5 @@
 #include "game/shop/wshop_utils.h"
+#include "game/system/game_state.h"
 
 /* [V] Full reference 801C0814-801C3050, owned control tables/diagnostics
  * 802C3A68-802C3B70, fallback text 802EE634 and the two zero-state banks.
@@ -31,7 +32,6 @@ u32 wshopSoundHandles[2];
 
 extern WshopTaskView *lbl_803471B8;
 extern WshopInputView *lbl_80311A60[];
-extern WshopPlayerView lbl_8030B7F4;
 extern WshopBattleView lbl_8030B4D4;
 extern WshopCannonDefinitionView lbl_802D7E4C[];
 extern WshopShipAccessoryDefinitionView lbl_802D83EC[];
@@ -45,16 +45,16 @@ extern void shipRecalcStats(void);
 extern void *itemGetName(s32);
 
 #define UNK_SHOP (lbl_803471B8->work)
-#define UNK_801C0814_BANK(category,bank,count) do { \
+#define WSHOP_UTILS_BANK(category,bank,count) do { \
     switch (category) { \
-    case 0: (bank)=lbl_8030B7F4.weaponInventory; (count)=80; break; \
-    case 1: (bank)=lbl_8030B7F4.armorInventory; (count)=80; break; \
-    case 2: (bank)=lbl_8030B7F4.accessoryInventory; (count)=80; break; \
-    case 3: (bank)=lbl_8030B7F4.category3Inventory; (count)=80; break; \
-    case 4: (bank)=lbl_8030B7F4.category4Inventory; (count)=80; break; \
-    case 5: (bank)=lbl_8030B7F4.cannonInventory; (count)=40; break; \
-    case 6: (bank)=lbl_8030B7F4.shipAccessoryInventory; (count)=40; break; \
-    case 7: (bank)=lbl_8030B7F4.category7Inventory; (count)=30; break; \
+    case 0: (bank)=(void *)gameState.inventory.groups.weapons; (count)=80; break; \
+    case 1: (bank)=(void *)gameState.inventory.groups.armor; (count)=80; break; \
+    case 2: (bank)=(void *)gameState.inventory.groups.accessories; (count)=80; break; \
+    case 3: (bank)=(void *)gameState.inventory.groups.items; (count)=80; break; \
+    case 4: (bank)=(void *)gameState.inventory.groups.keyItems; (count)=80; break; \
+    case 5: (bank)=(void *)gameState.inventory.groups.shipWeapons; (count)=40; break; \
+    case 6: (bank)=(void *)gameState.inventory.groups.shipAccessories; (count)=40; break; \
+    case 7: (bank)=(void *)gameState.inventory.groups.shipItems; (count)=30; break; \
     } \
 } while (0)
 
@@ -170,21 +170,21 @@ u8 wshopGetAvailableItemCount(s32 item)
         used=0;
         count=(s8)lbl_8030B4D4.memberCount;
         for (i=0;(u32)i<count;i++)
-            if (lbl_8030B7F4.characters[lbl_8030B7F4.party[i]].weapon==(s16)item) used++;
+            if (gameState.characters[gameState.party[i]].weaponId==(s16)item) used++;
         amount-=used;
         break;
     case 1:
         used=0;
         count=(s8)lbl_8030B4D4.memberCount;
         for (i=0;(u32)i<count;i++)
-            if (lbl_8030B7F4.characters[lbl_8030B7F4.party[i]].armor==(s16)item) used++;
+            if (gameState.characters[gameState.party[i]].armorId==(s16)item) used++;
         amount-=used;
         break;
     case 2:
         used=0;
         count=(s8)lbl_8030B4D4.memberCount;
         for (i=0;(u32)i<count;i++)
-            if (lbl_8030B7F4.characters[lbl_8030B7F4.party[i]].accessory==(s16)item) used++;
+            if (gameState.characters[gameState.party[i]].accessoryId==(s16)item) used++;
         amount-=used;
         break;
     case 5:
@@ -218,7 +218,7 @@ void itemRemoveFromInventory(s32 item,s32 quantity)
     s32 i;
     Entry *bank;
     s32 count;
-    UNK_801C0814_BANK(itemGetCategory(item),bank,count);
+    WSHOP_UTILS_BANK(itemGetCategory(item),bank,count);
     entry=bank; i=0;
     do {
         if ((s16)item==entry->item) {
@@ -235,7 +235,7 @@ void itemAddToInventory(s32 item,s32 quantity)
     Entry *bank,*entry;
     s32 bankCapacity,count,i;
     count=(s8)inventoryGetCategoryEntryCount(item);
-    UNK_801C0814_BANK(itemGetCategory(item),bank,bankCapacity);
+    WSHOP_UTILS_BANK(itemGetCategory(item),bank,bankCapacity);
     entry=bank; i=0;
     do {
         if ((s16)item==entry->item) {
@@ -269,10 +269,10 @@ void WshopGetPlayerStatusS(u8 index)
     u8 value;
     /* [V] This diagnostic keeps the original format and integer argument. */
     if (index>=4) debugPrintf(wshopPlayerStatusIndexError,index);
-    value=lbl_8030B7F4.party[index];
+    value=gameState.party[index];
     id=(s8)value;
     UNK_SHOP->members[index].characterId=value;
-    person=&lbl_8030B7F4.characters[id];
+    person=(Person *)(&gameState.characters[id]);
     stats=&lbl_8030B4D4.characterStats[id];
     UNK_SHOP->members[index].character=person;
     UNK_SHOP->members[index].level=person->level;
@@ -300,20 +300,20 @@ s16 wshopGetShipSlotEquipStatus(s32 slot,s32 item)
     s32 ship;
     WshopCannonDefinitionView *definition;
     inventoryGetItemCount(item);
-    ship=lbl_8030B7F4.ship.shipId;
+    ship=gameState.ship.id;
     switch (category) {
     case 5:
         if (ship==-1) return 2;
         definition=&lbl_802D7E4C[(s16)(item-400)];
         if ((1<<(5-ship)) & definition->shipMask) {
             if ((s16)slot==4) { if (definition->cannonType.u==3) return 1; }
-            else if (definition->cannonType.u!=3) return lbl_8030B7F4.ship.cannons[(s16)slot]==(s16)item;
+            else if (definition->cannonType.u!=3) return gameState.ship.cannons[(s16)slot]==(s16)item;
         }
         break;
     case 6:
         if (ship==-1) return 2;
         if ((1<<(5-ship)) & lbl_802D83EC[(s16)(item-440)].shipMask)
-            return lbl_8030B7F4.ship.accessories[(s16)slot]==(s16)item;
+            return gameState.ship.accessories[(s16)slot]==(s16)item;
         break;
     case 3: case 4: break;
     }
@@ -326,7 +326,7 @@ s32 wshopGetCannonType(s32 item)
     return lbl_802D7E4C[(s16)item-400].cannonType.s;
 }
 
-#define UNK_801C0814_SHIP_STATS(out,index) do { \
+#define WSHOP_UTILS_SHIP_STATS(out,index) do { \
     (out)->stats[0]=UNK_SHOP->cannons[index].unk4; \
     (out)->stats[3]=UNK_SHOP->cannons[index].unk6; \
     (out)->stats[6]=UNK_SHOP->cannons[index].unk8; \
@@ -335,13 +335,13 @@ s32 wshopGetCannonType(s32 item)
     (out)->stats[1]=UNK_SHOP->unkCE; (out)->stats[2]=UNK_SHOP->unkD0; \
     (out)->stats[7]=UNK_SHOP->unk114; (out)->stats[8]=UNK_SHOP->unk116; \
 } while (0)
-#define UNK_801C0814_SHIP_ACCESSORY_STATS(out) do { \
+#define WSHOP_UTILS_SHIP_ACCESSORY_STATS(out) do { \
     (out)->stats[0]=(out)->stats[3]=(out)->stats[6]=(out)->stats[5]=0; \
     (out)->stats[4]=UNK_SHOP->unk112; \
     (out)->stats[1]=UNK_SHOP->unkCE; (out)->stats[2]=UNK_SHOP->unkD0; \
     (out)->stats[7]=UNK_SHOP->unk114; (out)->stats[8]=UNK_SHOP->unk116; \
 } while (0)
-#define UNK_801C0814_COLOR(out,before,after) do { \
+#define WSHOP_UTILS_COLOR(out,before,after) do { \
     s32 newValue=(after),oldValue=(before); u32 result; \
     if (oldValue==newValue) result=0xFF201008; \
     else if (oldValue<newValue) result=0xFF00A000; \
@@ -366,26 +366,26 @@ void WshopEquipMakeParametaS(s32 item,s32 index)
         previousItem=UNK_SHOP->cannons[slotIndex].item;
         wshopFillShipItemDescriptor(&panel->equippedItem,previousItem);
         slotByte=index;
-        UNK_801C0814_SHIP_STATS(&panel->before,slotByte);
-        lbl_8030B7F4.ship.cannons[slotIndex]=item;
+        WSHOP_UTILS_SHIP_STATS(&panel->before,slotByte);
+        gameState.ship.cannons[slotIndex]=item;
         shipRecalcStats();
         wshopRefreshShipStatus();
         wshopFillShipItemDescriptor(&panel->candidateItem,item);
-        UNK_801C0814_SHIP_STATS(&panel->after,slotByte);
-        lbl_8030B7F4.ship.cannons[slotIndex]=previousItem;
+        WSHOP_UTILS_SHIP_STATS(&panel->after,slotByte);
+        gameState.ship.cannons[slotIndex]=previousItem;
         shipRecalcStats();
         wshopRefreshShipStatus();
         break;
     case 6:
         previousItem=UNK_SHOP->shipAccessories[slotIndex];
         wshopFillShipItemDescriptor(&panel->equippedItem,previousItem);
-        UNK_801C0814_SHIP_ACCESSORY_STATS(&panel->before);
-        lbl_8030B7F4.ship.accessories[slotIndex]=item;
+        WSHOP_UTILS_SHIP_ACCESSORY_STATS(&panel->before);
+        gameState.ship.accessories[slotIndex]=item;
         shipRecalcStats();
         wshopRefreshShipStatus();
         wshopFillShipItemDescriptor(&panel->candidateItem,item);
-        UNK_801C0814_SHIP_ACCESSORY_STATS(&panel->after);
-        lbl_8030B7F4.ship.accessories[slotIndex]=previousItem;
+        WSHOP_UTILS_SHIP_ACCESSORY_STATS(&panel->after);
+        gameState.ship.accessories[slotIndex]=previousItem;
         shipRecalcStats();
         wshopRefreshShipStatus();
         break;
@@ -394,29 +394,29 @@ void WshopEquipMakeParametaS(s32 item,s32 index)
         wshopFillShipItemDescriptor(&panel->candidateItem,-1);
         break;
     }
-    UNK_801C0814_COLOR(panel->before.colors[0],panel->before.stats[0],panel->after.stats[0]);
-    UNK_801C0814_COLOR(panel->before.colors[1],panel->before.stats[1],panel->after.stats[1]);
-    UNK_801C0814_COLOR(panel->before.colors[2],panel->before.stats[2],panel->after.stats[2]);
-    UNK_801C0814_COLOR(panel->before.colors[3],panel->before.stats[3],panel->after.stats[3]);
-    UNK_801C0814_COLOR(panel->before.colors[4],panel->before.stats[4],panel->after.stats[4]);
-    UNK_801C0814_COLOR(panel->before.colors[5],panel->after.stats[5],panel->before.stats[5]);
-    UNK_801C0814_COLOR(panel->before.colors[6],panel->before.stats[6],panel->after.stats[6]);
-    UNK_801C0814_COLOR(panel->before.colors[7],panel->before.stats[7],panel->after.stats[7]);
-    UNK_801C0814_COLOR(panel->before.colors[8],panel->before.stats[8],panel->after.stats[8]);
-    UNK_801C0814_COLOR(panel->after.colors[0],panel->after.stats[0],panel->before.stats[0]);
-    UNK_801C0814_COLOR(panel->after.colors[1],panel->after.stats[1],panel->before.stats[1]);
-    UNK_801C0814_COLOR(panel->after.colors[2],panel->after.stats[2],panel->before.stats[2]);
-    UNK_801C0814_COLOR(panel->after.colors[3],panel->after.stats[3],panel->before.stats[3]);
-    UNK_801C0814_COLOR(panel->after.colors[4],panel->after.stats[4],panel->before.stats[4]);
-    UNK_801C0814_COLOR(panel->after.colors[5],panel->before.stats[5],panel->after.stats[5]);
-    UNK_801C0814_COLOR(panel->after.colors[6],panel->after.stats[6],panel->before.stats[6]);
-    UNK_801C0814_COLOR(panel->after.colors[7],panel->after.stats[7],panel->before.stats[7]);
-    UNK_801C0814_COLOR(panel->after.colors[8],panel->after.stats[8],panel->before.stats[8]);
+    WSHOP_UTILS_COLOR(panel->before.colors[0],panel->before.stats[0],panel->after.stats[0]);
+    WSHOP_UTILS_COLOR(panel->before.colors[1],panel->before.stats[1],panel->after.stats[1]);
+    WSHOP_UTILS_COLOR(panel->before.colors[2],panel->before.stats[2],panel->after.stats[2]);
+    WSHOP_UTILS_COLOR(panel->before.colors[3],panel->before.stats[3],panel->after.stats[3]);
+    WSHOP_UTILS_COLOR(panel->before.colors[4],panel->before.stats[4],panel->after.stats[4]);
+    WSHOP_UTILS_COLOR(panel->before.colors[5],panel->after.stats[5],panel->before.stats[5]);
+    WSHOP_UTILS_COLOR(panel->before.colors[6],panel->before.stats[6],panel->after.stats[6]);
+    WSHOP_UTILS_COLOR(panel->before.colors[7],panel->before.stats[7],panel->after.stats[7]);
+    WSHOP_UTILS_COLOR(panel->before.colors[8],panel->before.stats[8],panel->after.stats[8]);
+    WSHOP_UTILS_COLOR(panel->after.colors[0],panel->after.stats[0],panel->before.stats[0]);
+    WSHOP_UTILS_COLOR(panel->after.colors[1],panel->after.stats[1],panel->before.stats[1]);
+    WSHOP_UTILS_COLOR(panel->after.colors[2],panel->after.stats[2],panel->before.stats[2]);
+    WSHOP_UTILS_COLOR(panel->after.colors[3],panel->after.stats[3],panel->before.stats[3]);
+    WSHOP_UTILS_COLOR(panel->after.colors[4],panel->after.stats[4],panel->before.stats[4]);
+    WSHOP_UTILS_COLOR(panel->after.colors[5],panel->before.stats[5],panel->after.stats[5]);
+    WSHOP_UTILS_COLOR(panel->after.colors[6],panel->after.stats[6],panel->before.stats[6]);
+    WSHOP_UTILS_COLOR(panel->after.colors[7],panel->after.stats[7],panel->before.stats[7]);
+    WSHOP_UTILS_COLOR(panel->after.colors[8],panel->after.stats[8],panel->before.stats[8]);
 }
 
 void wshopRefreshShipStatus(void)
 {
-    WshopShipView *ship=&lbl_8030B7F4.ship;
+    WshopShipView *ship=(WshopShipView *)(&gameState.ship);
     WshopShipStatsView *stats=&lbl_8030B4D4.shipStats;
     s32 i;
     UNK_SHOP->shipId=ship->shipId;
@@ -440,7 +440,7 @@ void wshopRefreshShipStatus(void)
     UNK_SHOP->unk116=stats->unk1C;
 }
 
-#define UNK_801C0814_ACTOR_STATS(out,index) do { \
+#define WSHOP_UTILS_ACTOR_STATS(out,index) do { \
     (out)->stats[0]=UNK_SHOP->members[index].stats[0]; \
     (out)->stats[1]=UNK_SHOP->members[index].stats[1]; \
     (out)->stats[2]=UNK_SHOP->members[index].stats[2]; \
@@ -450,20 +450,20 @@ void wshopRefreshShipStatus(void)
     (out)->stats[6]=UNK_SHOP->members[index].stats[6]; \
 } while (0)
 
-#define UNK_801C0814_PREVIEW(equip,apply,withElement) do { \
+#define WSHOP_UTILS_PREVIEW(equip,apply,withElement) do { \
     wshopFillMemberItemDescriptor(&panel->candidateItem,-1); \
     previousItem=UNK_SHOP->members[slotIndex].equip; \
     wshopFillMemberItemDescriptor(&panel->equippedItem,previousItem); \
     panel->before.item=previousItem; \
-    UNK_801C0814_ACTOR_STATS(&panel->before,slotIndex); \
+    WSHOP_UTILS_ACTOR_STATS(&panel->before,slotIndex); \
     if (withElement) \
-        panel->before.weaponElement=lbl_8030B7F4.characters[(u16)(s16)UNK_SHOP->members[(u8)index].characterId].weaponElement; \
+        panel->before.weaponElement=((s8)gameState.characters[(u16)(s16)UNK_SHOP->members[(u8)index].characterId].weaponElement); \
     else panel->before.weaponElement=-1; \
     if (itemGetEquipAvailability(UNK_SHOP->members[slotIndex].characterId,item)!=0 || (s16)item==-1) { \
         apply(UNK_SHOP->members[slotIndex].characterId,item); \
         WshopGetPlayerStatusS(index); \
         panel->after.item=item; \
-        UNK_801C0814_ACTOR_STATS(&panel->after,slotIndex); \
+        WSHOP_UTILS_ACTOR_STATS(&panel->after,slotIndex); \
         panel->after.weaponElement=-1; \
         apply(UNK_SHOP->members[slotIndex].characterId,previousItem); \
         WshopGetPlayerStatusS(index); \
@@ -472,7 +472,7 @@ void wshopRefreshShipStatus(void)
     } \
 } while (0)
 
-#define UNK_801C0814_ACTOR_COLOR(out,before,after) do { \
+#define WSHOP_UTILS_ACTOR_COLOR(out,before,after) do { \
     s32 newValue=(after),oldValue=(before); u32 result; \
     if (itemGetEquipAvailability(UNK_SHOP->members[slotIndex].characterId,item)==0) result=0x40201008; \
     else if (oldValue==newValue) result=0xFF201008; \
@@ -496,13 +496,13 @@ void WshopEquipMakeParameta(s32 item,s32 index)
     else category=itemGetCategory(item);
     switch (category) {
     case 0:
-        UNK_801C0814_PREVIEW(weapon,setCharacterEquipment0AndRecalc,1);
+        WSHOP_UTILS_PREVIEW(weapon,setCharacterEquipment0AndRecalc,1);
         break;
     case 1:
-        UNK_801C0814_PREVIEW(armor,characterSetEquipment1,0);
+        WSHOP_UTILS_PREVIEW(armor,characterSetEquipment1,0);
         break;
     case 2:
-        UNK_801C0814_PREVIEW(accessory,charSetEquipment2,0);
+        WSHOP_UTILS_PREVIEW(accessory,charSetEquipment2,0);
         break;
     case 5:
     case 6:
@@ -673,7 +673,7 @@ void wshopSetMemberWeaponElement(u8 index,s8 value)
 {
     u32 slot=index;
     Work *work=UNK_SHOP;
-    Person *base=lbl_8030B7F4.characters;
+    Person *base=(Person *)(gameState.characters);
     s32 id=work->members[slot].characterId;
     base[(u16)id].weaponElement=value;
 }
@@ -683,7 +683,7 @@ u8 wshopGetMemberWeaponElement(u8 index)
 {
     u32 slot=index;
     Work *work=UNK_SHOP;
-    Person *base=lbl_8030B7F4.characters;
+    Person *base=(Person *)(gameState.characters);
     s32 id=work->members[slot].characterId;
     return base[(u16)id].weaponElement;
 }
@@ -776,7 +776,7 @@ empty:
 }
 
 #pragma dont_inline off
-static inline s32 unk_801C0814_active(WshopAnimationView *animation)
+static inline s32 wshopUtilsActive(WshopAnimationView *animation)
 {
     if (animation==0) return 0;
     if (animation->state==0) return 0;
@@ -794,8 +794,8 @@ s32 wshopAnyChildAnimationActive(UnkTask *task)
         child=work->children[i];
         if (child!=0) {
             firstAnimation=child->firstAnimation;
-            if (firstAnimation!=0 && unk_801C0814_active(firstAnimation)) return 1;
-            if (child->secondAnimation!=0 && unk_801C0814_active(child->secondAnimation)) return 1;
+            if (firstAnimation!=0 && wshopUtilsActive(firstAnimation)) return 1;
+            if (child->secondAnimation!=0 && wshopUtilsActive(child->secondAnimation)) return 1;
         }
     }
     return 0;

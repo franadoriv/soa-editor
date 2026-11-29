@@ -113,13 +113,13 @@ s32 bStageIsCameraFacingAxis(u8 axisDirection)
     return 0;
 }
 
-#define UNK_8000AE08_CASES \
+#define B_STAGE_SCENERY_CASES \
     case 0x46: case 0x47: case 0x49: case 0x4B: \
     case 0x80: case 0x81: case 0x82: \
     case 0x92: case 0x93: case 0x94: case 0x95
-#define UNK_8000AE08_LIMIT \
+#define B_STAGE_SCENERY_LIMIT \
     switch (lbl_80309E5C.resourceId) { \
-    UNK_8000AE08_CASES: *fadeOut = -0.9f; break; \
+    B_STAGE_SCENERY_CASES: *fadeOut = -0.9f; break; \
     default: *fadeOut = -1.0f; break; \
     } \
     return 1
@@ -135,23 +135,23 @@ s32 bStageGetCameraFade(void *position, f32 *fadeOut, u8 axisDirection)
     switch (axisDirection) {
     case 0:
         probePosition.z = cameraPosition.z; probePosition.y = cameraPosition.y; probePosition.x += 2.5f;
-        if (cameraPosition.x >= probePosition.x) { UNK_8000AE08_LIMIT; }
+        if (cameraPosition.x >= probePosition.x) { B_STAGE_SCENERY_LIMIT; }
         break;
     case 1:
         probePosition.z = cameraPosition.z; probePosition.y = cameraPosition.y; probePosition.x -= 2.5f;
-        if (cameraPosition.x <= probePosition.x) { UNK_8000AE08_LIMIT; }
+        if (cameraPosition.x <= probePosition.x) { B_STAGE_SCENERY_LIMIT; }
         break;
     case 2:
         probePosition.x = cameraPosition.x; probePosition.y = cameraPosition.y; probePosition.z += 2.5f;
-        if (cameraPosition.z >= probePosition.z) { UNK_8000AE08_LIMIT; }
+        if (cameraPosition.z >= probePosition.z) { B_STAGE_SCENERY_LIMIT; }
         break;
     case 3:
         probePosition.x = cameraPosition.x; probePosition.y = cameraPosition.y; probePosition.z -= 2.5f;
-        if (cameraPosition.z <= probePosition.z) { UNK_8000AE08_LIMIT; }
+        if (cameraPosition.z <= probePosition.z) { B_STAGE_SCENERY_LIMIT; }
         break;
     case 4:
         probePosition.z = cameraPosition.z; probePosition.x = cameraPosition.x; probePosition.y += 2.5f;
-        if (cameraPosition.y >= probePosition.y) { UNK_8000AE08_LIMIT; }
+        if (cameraPosition.y >= probePosition.y) { B_STAGE_SCENERY_LIMIT; }
         break;
     }
     if (lbl_80309E5C.resourceId != 0x3E && lbl_80309E5C.resourceId != 6 && bStageIsCameraFacingAxis(axisDirection) == 1) {
@@ -168,7 +168,7 @@ s32 bStageGetCameraFade(void *position, f32 *fadeOut, u8 axisDirection)
     if (distance < 0.0f) {
         if (distance <= -1.0) distance = -1.0f;
         switch (lbl_80309E5C.resourceId) {
-        UNK_8000AE08_CASES:
+        B_STAGE_SCENERY_CASES:
             if (distance <= -0.9f) distance = -0.9f;
             *fadeOut = distance;
             break;
@@ -178,8 +178,8 @@ s32 bStageGetCameraFade(void *position, f32 *fadeOut, u8 axisDirection)
     }
     return 0;
 }
-#undef UNK_8000AE08_LIMIT
-#undef UNK_8000AE08_CASES
+#undef B_STAGE_SCENERY_LIMIT
+#undef B_STAGE_SCENERY_CASES
 
 /* NON_MATCHING: applyVertexSineWaveDeform - Member-address registers and load scheduling differ after split expressions, vector-copy, branch-shape and local-order probes; all filter, null and axis paths reviewed. */
 s32 applyVertexSineWaveDeform(bStageModelNode *node, bStageWaveDeform *deformation, f32 phase)
@@ -383,7 +383,7 @@ void bStageCreateSceneryTask(u8 modelIndex)
     }
 }
 
-#define UNK_8000ABCC_AT(type, p, offset) (*(type *)((u8 *)(p) + (offset)))
+#define B_STAGE_SCENERY_AT(type, p, offset) (*(type *)((u8 *)(p) + (offset)))
 
 void bStageCreateSceneryMoveTask(bStageSceneryCommand *command)
 {
@@ -397,16 +397,16 @@ void bStageCreateSceneryMoveTask(bStageSceneryCommand *command)
         work = task->unk24;
         memAllocFilled(&work->callbackWork, 0x50, 0);
         movementWork = work->callbackWork;
-        UNK_8000ABCC_AT(s16, movementWork, 0x26) = parameters->fadeFrames;
-        UNK_8000ABCC_AT(s16, movementWork, 8) = UNK_8000ABCC_AT(s16, parameters, 4);
-        UNK_8000ABCC_AT(s16, movementWork, 0x24) = parameters->moveSpeed;
-        UNK_8000ABCC_AT(s16, movementWork, 0xA) = UNK_8000ABCC_AT(s16, parameters, 6);
-        UNK_8000ABCC_AT(s16, movementWork, 0x28) = parameters->endpointDelay;
-        UNK_8000ABCC_AT(f32, movementWork, 0xC) = parameters->vector.x;
-        UNK_8000ABCC_AT(f32, movementWork, 0x10) = parameters->vector.y;
-        UNK_8000ABCC_AT(f32, movementWork, 0x14) = parameters->vector.z;
-        UNK_8000ABCC_AT(bStageSceneryTaskWork *, movementWork, 0) = lbl_80309E5C.groups[lbl_80309E5C.groupIndex].modelWork[0];
-        UNK_8000ABCC_AT(void *, movementWork, 4) = lbl_80309E5C.groups[lbl_80309E5C.groupIndex].fadeWork;
+        B_STAGE_SCENERY_AT(s16, movementWork, 0x26) = parameters->fadeFrames;
+        B_STAGE_SCENERY_AT(s16, movementWork, 8) = B_STAGE_SCENERY_AT(s16, parameters, 4);
+        B_STAGE_SCENERY_AT(s16, movementWork, 0x24) = parameters->moveSpeed;
+        B_STAGE_SCENERY_AT(s16, movementWork, 0xA) = B_STAGE_SCENERY_AT(s16, parameters, 6);
+        B_STAGE_SCENERY_AT(s16, movementWork, 0x28) = parameters->endpointDelay;
+        B_STAGE_SCENERY_AT(f32, movementWork, 0xC) = parameters->vector.x;
+        B_STAGE_SCENERY_AT(f32, movementWork, 0x10) = parameters->vector.y;
+        B_STAGE_SCENERY_AT(f32, movementWork, 0x14) = parameters->vector.z;
+        B_STAGE_SCENERY_AT(bStageSceneryTaskWork *, movementWork, 0) = lbl_80309E5C.groups[lbl_80309E5C.groupIndex].modelWork[0];
+        B_STAGE_SCENERY_AT(void *, movementWork, 4) = lbl_80309E5C.groups[lbl_80309E5C.groupIndex].fadeWork;
     }
 }
 
@@ -422,11 +422,11 @@ void bStageCreateActorMoveTask(bStageSceneryCommand *command)
         work = task->unk24;
         memAllocFilled(&work->callbackWork, 0x38, 0);
         movementWork = work->callbackWork;
-        UNK_8000ABCC_AT(f32, movementWork, 0xC) = parameters->vector.x;
-        UNK_8000ABCC_AT(f32, movementWork, 0x10) = parameters->vector.y;
-        UNK_8000ABCC_AT(f32, movementWork, 0x14) = parameters->vector.z;
-        UNK_8000ABCC_AT(u32, movementWork, 8) = parameters->unk4;
-        UNK_8000ABCC_AT(s16, movementWork, 0x18) = parameters->duration;
+        B_STAGE_SCENERY_AT(f32, movementWork, 0xC) = parameters->vector.x;
+        B_STAGE_SCENERY_AT(f32, movementWork, 0x10) = parameters->vector.y;
+        B_STAGE_SCENERY_AT(f32, movementWork, 0x14) = parameters->vector.z;
+        B_STAGE_SCENERY_AT(u32, movementWork, 8) = parameters->unk4;
+        B_STAGE_SCENERY_AT(s16, movementWork, 0x18) = parameters->duration;
     }
 }
 
@@ -443,17 +443,17 @@ void bStageCreateSceneryRotateTask(bStageSceneryCommand *command)
         work = task->unk24;
         memAllocFilled(&work->callbackWork, 0x20, 0);
         rotationWork = work->callbackWork;
-        UNK_8000ABCC_AT(u32, rotationWork, 0xC) = parameters->unk4;
-        UNK_8000ABCC_AT(f32, rotationWork, 0x10) = parameters->vector.x;
-        UNK_8000ABCC_AT(s32, rotationWork, 0) = 0.0f == parameters->vector.x ? 0 :
+        B_STAGE_SCENERY_AT(u32, rotationWork, 0xC) = parameters->unk4;
+        B_STAGE_SCENERY_AT(f32, rotationWork, 0x10) = parameters->vector.x;
+        B_STAGE_SCENERY_AT(s32, rotationWork, 0) = 0.0f == parameters->vector.x ? 0 :
             (s32)(182.04445f * (360.0f / (bStageRotationFrameRate[0] * parameters->vector.x)));
-        UNK_8000ABCC_AT(f32, rotationWork, 0x14) = parameters->vector.y;
-        UNK_8000ABCC_AT(s32, rotationWork, 4) = 0.0f == parameters->vector.y ? 0 :
+        B_STAGE_SCENERY_AT(f32, rotationWork, 0x14) = parameters->vector.y;
+        B_STAGE_SCENERY_AT(s32, rotationWork, 4) = 0.0f == parameters->vector.y ? 0 :
             (s32)(182.04445f * (360.0f / (bStageRotationFrameRate[0] * parameters->vector.y)));
-        UNK_8000ABCC_AT(f32, rotationWork, 0x18) = parameters->vector.z;
-        UNK_8000ABCC_AT(s32, rotationWork, 8) = 0.0f == parameters->vector.z ? 0 :
+        B_STAGE_SCENERY_AT(f32, rotationWork, 0x18) = parameters->vector.z;
+        B_STAGE_SCENERY_AT(s32, rotationWork, 8) = 0.0f == parameters->vector.z ? 0 :
             (s32)(182.04445f * (360.0f / (bStageRotationFrameRate[0] * parameters->vector.z)));
-        UNK_8000ABCC_AT(bStageSceneryTaskWork *, rotationWork, 0x1C) = lbl_80309E5C.groups[lbl_80309E5C.groupIndex].modelWork[parameters->modelIndex];
+        B_STAGE_SCENERY_AT(bStageSceneryTaskWork *, rotationWork, 0x1C) = lbl_80309E5C.groups[lbl_80309E5C.groupIndex].modelWork[parameters->modelIndex];
     }
 }
 
@@ -499,7 +499,7 @@ void bStageRunSceneryCommands(bStageSceneryCommand *command)
                 out[0] = in[0]; out[1] = in[1]; out[2] = in[2]; out[3] = in[3];
                 out[4] = in[4]; out[5] = in[5]; out[6] = in[6]; out[7] = in[7];
             }
-            UNK_8000ABCC_AT(s16, work->callbackWork, 4) = -1;
+            B_STAGE_SCENERY_AT(s16, work->callbackWork, 4) = -1;
             break;
         case 3:
             parameters = command->payload;
@@ -509,8 +509,8 @@ void bStageRunSceneryCommands(bStageSceneryCommand *command)
             work = task->unk24;
             work->model.node = bFindModelNodeByPreorderIndex(lbl_80309E5C.groups[lbl_80309E5C.groupIndex].models[parameters->modelIndex].node, (u16)parameters->nodeIndex);
             memAllocFilled(&work->callbackWork, 8, 0);
-            UNK_8000ABCC_AT(s16, work->callbackWork, 4) = UNK_8000ABCC_AT(s16, parameters, 4);
-            UNK_8000ABCC_AT(s16, work->callbackWork, 6) = UNK_8000ABCC_AT(s16, parameters, 6);
+            B_STAGE_SCENERY_AT(s16, work->callbackWork, 4) = B_STAGE_SCENERY_AT(s16, parameters, 4);
+            B_STAGE_SCENERY_AT(s16, work->callbackWork, 6) = B_STAGE_SCENERY_AT(s16, parameters, 6);
             break;
         case 4: bStageCreateSceneryRotateTask(command); break;
         case 6:
@@ -520,9 +520,9 @@ void bStageRunSceneryCommands(bStageSceneryCommand *command)
             memAllocFilled(&task->unk24, 0x58, 0);
             work = task->unk24;
             memAllocFilled(&work->callbackWork, 0xC, 0);
-            UNK_8000ABCC_AT(f32, work->callbackWork, 0) = UNK_8000ABCC_AT(f32, parameters, 4);
-            UNK_8000ABCC_AT(s16, work->callbackWork, 4) = UNK_8000ABCC_AT(s16, parameters, 8);
-            UNK_8000ABCC_AT(bStageSceneryTaskWork *, work->callbackWork, 8) = lbl_80309E5C.groups[lbl_80309E5C.groupIndex].modelWork[parameters->modelIndex];
+            B_STAGE_SCENERY_AT(f32, work->callbackWork, 0) = B_STAGE_SCENERY_AT(f32, parameters, 4);
+            B_STAGE_SCENERY_AT(s16, work->callbackWork, 4) = B_STAGE_SCENERY_AT(s16, parameters, 8);
+            B_STAGE_SCENERY_AT(bStageSceneryTaskWork *, work->callbackWork, 8) = lbl_80309E5C.groups[lbl_80309E5C.groupIndex].modelWork[parameters->modelIndex];
             break;
         case 7:
             parameters = command->payload;
@@ -531,10 +531,10 @@ void bStageRunSceneryCommands(bStageSceneryCommand *command)
             memAllocFilled(&task->unk24, 0x58, 0);
             work = task->unk24;
             memAllocFilled(&work->callbackWork, 0x10, 0);
-            UNK_8000ABCC_AT(f32, work->callbackWork, 0) = UNK_8000ABCC_AT(f32, parameters, 4);
-            UNK_8000ABCC_AT(f32, work->callbackWork, 4) = UNK_8000ABCC_AT(f32, parameters, 8);
-            UNK_8000ABCC_AT(f32, work->callbackWork, 8) = 0.0f;
-            UNK_8000ABCC_AT(bStageSceneryTaskWork *, work->callbackWork, 0xC) = lbl_80309E5C.groups[lbl_80309E5C.groupIndex].modelWork[parameters->modelIndex];
+            B_STAGE_SCENERY_AT(f32, work->callbackWork, 0) = B_STAGE_SCENERY_AT(f32, parameters, 4);
+            B_STAGE_SCENERY_AT(f32, work->callbackWork, 4) = B_STAGE_SCENERY_AT(f32, parameters, 8);
+            B_STAGE_SCENERY_AT(f32, work->callbackWork, 8) = 0.0f;
+            B_STAGE_SCENERY_AT(bStageSceneryTaskWork *, work->callbackWork, 0xC) = lbl_80309E5C.groups[lbl_80309E5C.groupIndex].modelWork[parameters->modelIndex];
             break;
         case 8:
             parameters = command->payload;
@@ -544,11 +544,11 @@ void bStageRunSceneryCommands(bStageSceneryCommand *command)
             work = task->unk24;
             work->model.node = bFindModelNodeByPreorderIndex(lbl_80309E5C.groups[lbl_80309E5C.groupIndex].models[parameters->modelIndex].node, (u16)parameters->nodeIndex);
             memAllocFilled(&work->callbackWork, 0x10, 0);
-            UNK_8000ABCC_AT(s16, work->callbackWork, 0) = UNK_8000ABCC_AT(s16, parameters, 4);
-            UNK_8000ABCC_AT(s16, work->callbackWork, 2) = UNK_8000ABCC_AT(s16, parameters, 6);
-            UNK_8000ABCC_AT(s16, work->callbackWork, 4) = UNK_8000ABCC_AT(s16, parameters, 8);
-            UNK_8000ABCC_AT(s16, work->callbackWork, 6) = UNK_8000ABCC_AT(s16, parameters, 0xA);
-            UNK_8000ABCC_AT(s16, work->callbackWork, 8) = UNK_8000ABCC_AT(s16, parameters, 0xC);
+            B_STAGE_SCENERY_AT(s16, work->callbackWork, 0) = B_STAGE_SCENERY_AT(s16, parameters, 4);
+            B_STAGE_SCENERY_AT(s16, work->callbackWork, 2) = B_STAGE_SCENERY_AT(s16, parameters, 6);
+            B_STAGE_SCENERY_AT(s16, work->callbackWork, 4) = B_STAGE_SCENERY_AT(s16, parameters, 8);
+            B_STAGE_SCENERY_AT(s16, work->callbackWork, 6) = B_STAGE_SCENERY_AT(s16, parameters, 0xA);
+            B_STAGE_SCENERY_AT(s16, work->callbackWork, 8) = B_STAGE_SCENERY_AT(s16, parameters, 0xC);
             break;
         case 9:
             parameters = command->payload;
@@ -557,8 +557,8 @@ void bStageRunSceneryCommands(bStageSceneryCommand *command)
             memAllocFilled(&task->unk24, 0x58, 0);
             work = task->unk24;
             memAllocFilled(&work->callbackWork, 8, 0);
-            UNK_8000ABCC_AT(s16, work->callbackWork, 4) = UNK_8000ABCC_AT(s16, parameters, 8);
-            UNK_8000ABCC_AT(bStageSceneryTaskWork *, work->callbackWork, 0) = lbl_80309E5C.groups[lbl_80309E5C.groupIndex].modelWork[parameters->modelIndex];
+            B_STAGE_SCENERY_AT(s16, work->callbackWork, 4) = B_STAGE_SCENERY_AT(s16, parameters, 8);
+            B_STAGE_SCENERY_AT(bStageSceneryTaskWork *, work->callbackWork, 0) = lbl_80309E5C.groups[lbl_80309E5C.groupIndex].modelWork[parameters->modelIndex];
             break;
         case 10: bStageCreateActorMoveTask(command); break;
         case 11: bStageCreateSceneryMoveTask(command); break;
@@ -708,6 +708,6 @@ void bStageSetFogFadeEnabled(s32 enabled)
     else lbl_80309E5C.flags &= ~0x01000000;
 }
 
-#undef UNK_8000ABCC_AT
+#undef B_STAGE_SCENERY_AT
 
 __declspec(section ".sdata2") const f32 bStageRotationFrameRate[2] = {30.0f, 0.0f};

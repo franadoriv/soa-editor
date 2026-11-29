@@ -24,10 +24,6 @@ typedef struct StatusMenuEquipmentAbilityWidgetView {
 typedef struct StatusMenuAbilityCharacterView {
     u8 unk0[0x16]; s16 tier; u8 unk18[0x44];
 } StatusMenuAbilityCharacterView;
-typedef union StatusMenuAbilityPlayerView {
-    StatusMenuAbilityCharacterView characters[8];
-    struct { u8 unk0[0x328]; s8 party[4]; } fields;
-} StatusMenuAbilityPlayerView;
 
 typedef struct StatusMenuEquipmentAbilityContext {
     void *party; WshopShipView *ship; void *shipStats; s8 partyCount; u8 unkD[3];

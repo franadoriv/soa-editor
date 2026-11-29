@@ -8,6 +8,7 @@
 
 void port_time_frame(void);
 void port_dvd_pump(void);
+void port_lua_frame(void);
 
 typedef void (*RetraceCallback)(uint32_t count);
 
@@ -56,6 +57,7 @@ static void retrace(void)
     port_debug_frame();
     port_time_frame();
     port_dvd_pump();
+    port_lua_frame();
     port_sound_frame();
     port_video_frame();
     port_deliver();

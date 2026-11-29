@@ -47,10 +47,6 @@ typedef struct bEffectSuccessItemView {
     s16 multiplierStatIndex, successThreshold;
 } bEffectSuccessItemView;
 
-typedef struct bEffectSuccessPartyView {
-    u8 unk0[0x328];
-    s8 partyMembers[12];
-} bEffectSuccessPartyView;
 
 typedef char bEffectSuccessActorSizeCheck[sizeof(bEffectSuccessActorView) == 0x114 ? 1 : -1];
 typedef char bEffectSuccessAbilitySizeCheck[sizeof(bEffectSuccessAbilityView) == 0x30 ? 1 : -1];

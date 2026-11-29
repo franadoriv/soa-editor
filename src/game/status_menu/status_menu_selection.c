@@ -1,8 +1,8 @@
 #include "game/status_menu/status_menu_selection.h"
+#include "game/system/game_state.h"
 
 extern statusMenuSelectionContextView lbl_80306F88;
 extern StatusMenuState lbl_80307638[];
-extern statusMenuActionPlayerView lbl_8030B7F4;
 extern statusMenuActionStatsView lbl_8030B4D4[];
 extern statusMenuSpellEffectView lbl_802C4BF0[];
 extern StatusMenuItemIconView lbl_802C7C34[], lbl_802D8A2C[];
@@ -45,7 +45,7 @@ static inline s32 target_kind(Result *result) {
     s32 effect, special;
     if (lbl_80307638[3].unk4 == 1) return 0;
     if (lbl_80307638[7].unk14 != 0) return 2;
-    statusMenuQueryListPage(result, lbl_8030B7F4.fields.party[lbl_80307638[7].unk4],
+    statusMenuQueryListPage(result, gameState.party[lbl_80307638[7].unk4],
         lbl_80307638[7].unk14, lbl_80307638[7].unk44, 0);
     effect = lbl_802C7C34[result->unk10[lbl_80307638[7].unk4].unk6 - 0xF0].unk12;
     switch (effect) {
@@ -88,7 +88,7 @@ s32 statusMenuUpdateTargetSelection(void) {
     s32 sourceMenuIndex = action_menu_index(), rowIndex, inputResult;
     Animation *rowAnimation;
     if (lbl_80307638[3].unk4 == 1) {
-        statusMenuQueryListPage(&listQuery, lbl_8030B7F4.fields.party[lbl_80307638[1].unk4], menu->unk14, menu->unk44, 1);
+        statusMenuQueryListPage(&listQuery, gameState.party[lbl_80307638[1].unk4], menu->unk14, menu->unk44, 1);
         if (menu->unk4 == 4) statusMenuSetHelpText(lbl_802F7208[listQuery.unk10[lbl_80307638[sourceMenuIndex].unk4].unk6]);
         else statusMenuSetHelpText(listQuery.unk10[lbl_80307638[sourceMenuIndex].unk4].unk10);
     }
@@ -171,7 +171,7 @@ apply:
     if (previousActionId != listQuery.unk10[menu->unk4].unk6) {
         category = (s8)menu->unk14; page = (s8)menu->unk44;
         statusMenuResetInventoryCategorySelection(); menu = statusMenuQueryCurrentActionList(&listQuery);
-        characterId = lbl_8030B7F4.fields.party[lbl_80307638[1].unk4];
+        characterId = gameState.party[lbl_80307638[1].unk4];
         statusMenuQueryListPage(&listQuery, characterId, category, page, 0);
         if (listQuery.unk4 != -1) {
             menu->unk14 = category;
@@ -194,7 +194,7 @@ void statusMenuResetInventoryCategorySelection(void) {
     Result listQuery;
     Menu *menu = &lbl_80307638[7];
     s32 characterId, categoryIndex; u32 mask = 0;
-    characterId = lbl_8030B7F4.fields.party[lbl_80307638[1].unk4];
+    characterId = gameState.party[lbl_80307638[1].unk4];
     menu->unk14 = 0; menu->unk1C = 0; menu->unk44 = 0;
     statusMenuQueryListPage(&listQuery, characterId, 0, 0, 0);
     for (categoryIndex = 0; categoryIndex < 6; ++categoryIndex) widget(52 + categoryIndex)->unk74.unk0 = -4000.0f;
@@ -336,7 +336,7 @@ void statusMenuInitTargetSelection(void) {
     case 0:
         mask = member_mask(lbl_80306F88.partyCount); if (statusMenuCanShowShipPanels()) mask |= 16;
         target->unkC = mask; target->unk4 = 0;
-        statusMenuQueryListPage(&listQuery, lbl_8030B7F4.fields.party[lbl_80307638[1].unk4], target->unk14, target->unk44, 1);
+        statusMenuQueryListPage(&listQuery, gameState.party[lbl_80307638[1].unk4], target->unk14, target->unk44, 1);
         if (target->unk4 == 4) statusMenuSetHelpText(lbl_802F7208[listQuery.unk10[source->unk4].unk6]);
         else statusMenuSetHelpText(listQuery.unk10[source->unk4].unk10);
         break;
@@ -348,7 +348,7 @@ void statusMenuInitTargetSelection(void) {
 }
 
 static inline s32 targetNeedsMpRecovery(s32 targetSlot) {
-    statusMenuActionCharacterView *character = &lbl_8030B7F4.people[lbl_80306F88.party[(s8)targetSlot]];
+    statusMenuActionCharacterView *character = (statusMenuActionCharacterView *)(&gameState.characters[lbl_80306F88.party[(s8)targetSlot]]);
     return character->currentMp < character->maxMp;
 }
 static inline s16 selected_effect(Result *listQuery) {
@@ -422,14 +422,14 @@ void statusMenuApplySelectedAction(void) {
     }
     /* actionId is only consumed after canApply was set inside the row==1 path. */
     if (canApply == 0) { statusMenuPlaySound(3); return; }
-    characterId = target->unk4 < 4 ? lbl_8030B7F4.fields.party[target->unk4] : 6;
-    previousCompanionWeaponId = lbl_8030B7F4.fields.companionWeaponId;
+    characterId = target->unk4 < 4 ? gameState.party[target->unk4] : 6;
+    previousCompanionWeaponId = gameState.characters[2].weaponId;
     targetType = selected_type(&listQuery);
     menu = statusMenuQueryCurrentActionList(&listQuery);
     statusMenuQueryCurrentActionList(&listQuery);
-    applySpellOrItem(lbl_8030B7F4.fields.party[lbl_80307638[1].unk4], characterId,
+    applySpellOrItem(gameState.party[lbl_80307638[1].unk4], characterId,
         actionKind, listQuery.unk10[menu->unk4].unk6, targetType);
-    currentCompanionWeaponId = lbl_8030B7F4.fields.companionWeaponId;
+    currentCompanionWeaponId = gameState.characters[2].weaponId;
     if (actionKind == 0) effectId = lbl_802C4BF0[actionId].effect;
     else {
         switch (itemGetCategory(actionId)) {
@@ -480,9 +480,9 @@ s32 statusMenuTargetNeedsHpRecovery(s8 targetSlot) {
     statusMenuTargetShipView *ship;
     s32 maximum;
     if (targetSlot < 4) {
-        character = &lbl_8030B7F4.people[lbl_80306F88.party[targetSlot]];
+        character = (statusMenuActionCharacterView *)(&gameState.characters[lbl_80306F88.party[targetSlot]]);
         maximum = character->maxHp;
-        return lbl_8030B7F4.people[lbl_80306F88.party[targetSlot]].currentHp < maximum;
+        return gameState.characters[lbl_80306F88.party[targetSlot]].currentHp < maximum;
     }
     if (statusMenuCanShowShipPanels() == 0) return 0;
     ship = lbl_80306F88.ship;
@@ -491,7 +491,7 @@ s32 statusMenuTargetNeedsHpRecovery(s8 targetSlot) {
 }
 
 s32 statusMenuIsTargetStatBelowCap(s32 effect, s32 targetSlot) {
-    s16 value = statusMenuGetCharacterStatForEffect(effect, lbl_8030B7F4.fields.party[targetSlot]);
+    s16 value = statusMenuGetCharacterStatForEffect(effect, gameState.party[targetSlot]);
     switch (effect) {
     case 54: case 55: case 56: case 57: case 58: return value < 999;
     case 59: return value < 9999;
@@ -501,7 +501,7 @@ s32 statusMenuIsTargetStatBelowCap(s32 effect, s32 targetSlot) {
 }
 
 s16 statusMenuGetCharacterStatForEffect(s32 effect, s32 characterId) {
-    statusMenuActionCharacterView *character = &lbl_8030B7F4.people[characterId];
+    statusMenuActionCharacterView *character = (statusMenuActionCharacterView *)(&gameState.characters[characterId]);
     statusMenuActionStatsView *stats = &lbl_8030B4D4[characterId];
     s16 value = 0;
     switch (effect) {
@@ -762,7 +762,7 @@ void statusMenuShowPartyOverviewWidgets(void) {
 void statusMenuRefreshOverviewCharacterIcons(void) {
     s32 partySlot; s8 characterId; UnkTask *task; StatusMenuSpriteView *sprite;
     for (partySlot = 0; partySlot < lbl_80306F88.partyCount; ++partySlot) {
-        characterId = lbl_8030B7F4.fields.party[partySlot]; task = lbl_80306F88.widgetTasks[8 + partySlot * 5];
+        characterId = gameState.party[partySlot]; task = lbl_80306F88.widgetTasks[8 + partySlot * 5];
         switch (characterId) {
         case 0: sprite = spriteImageArchiveGetImage(lbl_803470F0, 43); break;
         case 1: sprite = spriteImageArchiveGetImage(lbl_803470F0, 44); break;

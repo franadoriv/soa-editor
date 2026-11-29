@@ -1,12 +1,12 @@
 #include "game/battle/battle_action_helpers.h"
+#include "game/system/game_state.h"
 
 typedef battleActorStats Actor;
-typedef battleCharacterRecord Record;
+typedef CharacterRecord Record;
 typedef battleCharacterProperties Property;
 typedef battleActionSelection battleActionPlan;
 
 extern Actor *lbl_80309DE4[12];
-extern battlePlayerStateView lbl_8030B7F4;
 extern battlePartyProperties lbl_8030B4D4;
 extern s16 lbl_803097F0[];
 extern battleActionPlan lbl_80309174[12];
@@ -51,7 +51,7 @@ s32 battleGetEventSoundGroup(void)
 s32 equipCanSlotEquipItem(s32 slot, u32 itemId)
 {
     s32 characterMaskShift;
-    s32 characterId = lbl_8030B7F4.partyMembers[slot];
+    s32 characterId = gameState.party[slot];
     s32 category;
     s32 availableCount;
     s32 otherSlot;
@@ -95,24 +95,28 @@ s32 equipCanSlotEquipItem(s32 slot, u32 itemId)
 #define COPY6(dst, src) COPY4(dst, src, 0); COPY2(dst, src, 4)
 #define COPY16(dst, src) COPY4(dst, src, 0); COPY4(dst, src, 4); COPY4(dst, src, 8); COPY4(dst, src, 12)
 
+/* The record's magic points are signed bytes (game/system/character_record.h). This function reads and
+ * writes them as unsigned ones: only so does it compile to the original's code. */
+#define MP_BYTE(field) (*(u8 *)&(field))
+
 void battleStorePartySlotStats(s32 slot)
 {
-    s32 characterId = lbl_8030B7F4.partyMembers[slot];
+    s32 characterId = gameState.party[slot];
     Actor *actor;
     Record *record;
     Property *property;
 
     if (characterId < 0) return;
     actor = lbl_80309DE4[slot];
-    record = &lbl_8030B7F4.characters[characterId];
+    record = &gameState.characters[characterId];
     property = &lbl_8030B4D4.characters[characterId];
     record->weaponId = actor->weaponId; record->armorId = actor->armorId;
-    record->accessoryId = actor->accessoryId; record->currentMp = actor->currentMp;
+    record->accessoryId = actor->accessoryId; MP_BYTE(record->currentMp) = actor->currentMp;
     if ((s32)actor->currentHp == 0) actor->currentHp = 1;
-    record->currentHp = actor->currentHp; record->unk20 = actor->unkB4;
-    record->unkC = actor->unk106; record->unk22 = actor->unk108;
-    record->weaponElement = actor->weaponElement; record->currentMp = actor->currentMp; record->maximumMp = actor->maximumMp;
-    if ((s8)record->currentMp > (s8)record->maximumMp) record->currentMp = record->maximumMp;
+    record->currentHp = actor->currentHp; record->stat20 = actor->unkB4;
+    record->unkC = actor->unk106; record->stat22 = actor->unk108;
+    record->weaponElement = actor->weaponElement; MP_BYTE(record->currentMp) = actor->currentMp; MP_BYTE(record->maximumMp) = actor->maximumMp;
+    if ((s8)MP_BYTE(record->currentMp) > (s8)MP_BYTE(record->maximumMp)) MP_BYTE(record->currentMp) = MP_BYTE(record->maximumMp);
     property->unk0 = (s8)actor->unkB8; property->unk2 = actor->unkB9;
     property->unkE = actor->unkBA;
     COPY6(property->elementMultipliers, actor->baseElementMultipliers);

@@ -1,5 +1,6 @@
 #include "game/field/fld_ship.h"
 #include "game/memory.h"
+#include "game/system/game_state.h"
 
 typedef struct fldShipSelectionView { u8 unk0[6]; s8 shipIndex; u8 unk7[0x119]; } fldShipSelectionView;
 typedef struct fldShipAreaView { u32 unk0; s32 mapNumber; u8 mapPart; } fldShipAreaView;
@@ -8,11 +9,6 @@ typedef struct fldShipSceneView {
     fldShipVector savedFlightPosition;
     f32 savedFlightHeadingDegrees;
 } fldShipSceneView;
-typedef struct fldShipSaveView {
-    u8 unk0[0x1568];
-    u8 shipState[0x14];
-    s32 currentHp;
-} fldShipSaveView;
 typedef struct fldShipInputView {
     u8 unk0[8];
     u32 pressedButtons;
@@ -45,7 +41,6 @@ extern fldShipMotionState lbl_802E1118;
 extern fldShipWork *lbl_80347450;
 extern UnkTask *lbl_80347454;
 extern fldShipSceneView lbl_8030CEA0;
-extern fldShipSaveView lbl_8030B7F4;
 extern fldShipInputView *lbl_80311A60[];
 extern fldShipFlagsView lbl_80310B3C;
 extern fldShipCameraView lbl_8030A794;
@@ -161,8 +156,8 @@ void fldShipEnterBridge(void)
             bridgeVariant = 3;
         } else {
             crewCount = shipCrewBuildActiveRoster(crewRoster);
-            maxHp = shipCalcMaxHp(lbl_8030B7F4.shipState, crewRoster);
-            currentHp = lbl_8030B7F4.currentHp;
+            maxHp = shipCalcMaxHp(((u8 *)&gameState.ship), crewRoster);
+            currentHp = gameState.ship.currentHp;
             hpRatio = maxHp > 0 ? (f32)currentHp / maxHp : 1.0f;
             if (0.3f >= hpRatio) bridgeVariant = 2;
             else if (crewCount >= 10) {

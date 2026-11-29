@@ -2,6 +2,8 @@
 #define GAME_BATTLE_B_PARTY_BASIC_ACTIONS_H
 
 #include "game/task.h"
+#include "game/system/character_record.h"
+#include "game/system/game_state.h"
 
 /* [V] Field widths/offsets and table strides follow the loads/stores in
  * 80084E38-80085CE0; ability bits are read by 801F3F88 at +0x2C.
@@ -59,17 +61,11 @@ typedef struct bPartyBasicSpiritView {
     s16 currentSpirit;
 } bPartyBasicSpiritView;
 
-typedef struct bPartyBasicLearnedSkillsView {
-    u8 pad0[0x2C];
-    u8 learnedSkillBits[7];
-    u8 pad33[0x29];
-} bPartyBasicLearnedSkillsView;
 
 typedef char bPartyBasicTaskWorkSizeCheck[sizeof(bPartyBasicTaskWorkView) == 0x40 ? 1 : -1];
 typedef char bPartyBasicSelectionSizeCheck[sizeof(bPartyBasicSelectionView) == 0x20 ? 1 : -1];
 typedef char bPartyBasicPlaybackSizeCheck[sizeof(bPartyBasicPlaybackView) == 0x10 ? 1 : -1];
 typedef char bPartyBasicAbilityDefinitionSizeCheck[sizeof(bPartyBasicAbilityDefinitionView) == 0x30 ? 1 : -1];
-typedef char bPartyBasicLearnedSkillsSizeCheck[sizeof(bPartyBasicLearnedSkillsView) == 0x5C ? 1 : -1];
 
 extern bPartyBasicSelectionView lbl_80309174[12];
 extern bPartyBasicPlaybackView lbl_80309730[12];
@@ -78,7 +74,6 @@ extern bPartyBasicActorView *lbl_80309DE4[12];
 extern s16 lbl_80309DCC[12];
 extern bPartyBasicSpiritView *lbl_80347390;
 extern const bPartyBasicAbilityDefinitionView lbl_802C4BF0[];
-extern bPartyBasicLearnedSkillsView lbl_8030B7F4[];
 
 s32 bPartyActorRefreshAttackTarget(s32);
 s32 bPartyActorRefreshActionTarget(s32);

@@ -2,6 +2,7 @@
 #define GAME_BATTLE_B_ESCAPE_RESULT_H
 
 #include "types.h"
+#include "game/system/game_state.h"
 
 /* [V] Access widths/offsets and strides checked in the complete
  * 8006F020/8006F4B0 references and their record services.
@@ -30,20 +31,6 @@ typedef struct bResultCharacterRecordView {
     s32 skillExperience[6];
 } bResultCharacterRecordView;
 
-typedef struct bResultPlayerStateView {
-    u8 unk0[0x328];
-    s8 partyMembers[4];
-    u8 unk32C[0x18];
-    s16 victoryCount;
-    s16 escapeCount;
-    s16 rankScore;
-    u8 unk34A[2];
-    s32 money;
-    s32 defeatedEnemyCount;
-    u8 unk354[0x3C0];
-    u8 consumableItems[0x140];
-    u8 unk854[0xE4C];
-} bResultPlayerStateView;
 
 typedef struct bResultCharacterPropertiesView {
     u8 unk0[6];
@@ -133,7 +120,6 @@ typedef struct bResultGameFlagsView {
 extern bResultSummary lbl_803082F8;
 extern bResultActorView *lbl_80309DE4[12];
 extern bResultCharacterPropertiesView lbl_8030B4D4[];
-extern bResultPlayerStateView lbl_8030B7F4;
 extern bResultGameFlagsView lbl_80310B3C;
 extern s16 lbl_8034736A;
 extern s32 lbl_80347370;

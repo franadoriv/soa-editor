@@ -22,10 +22,10 @@ All of the game's code is in `sys/main.dol`; the disc has no other executable mo
 ## Status
 
 - The matching build links a `main.dol` identical to the original.
-- 4,916 of the executable's 7,118 functions are built from C that compiles to the original code (42% of
+- 4,917 of the executable's 7,118 functions are built from C that compiles to the original code (42% of
   the code by size). The rest is built from disassembly until its C matches.
-- Every one of the 5,352 functions of the game's own code has a C version: 3,171 match the original; the
-  other 2,181 are written, and the PC port uses them, but they do not compile to the same instructions yet.
+- Every one of the 5,352 functions of the game's own code has a C version: 3,172 match the original; the
+  other 2,180 are written, and the PC port uses them, but they do not compile to the same instructions yet.
 - The SDK, the C runtime, MetroTRK and MusyX are built from C borrowed from other decompilation projects
   (see [extern/README.md](extern/README.md)).
 - Most function, variable and file names are descriptive names given while reading the code. Only a small
@@ -76,10 +76,29 @@ Settings are environment variables. The ones most used:
 | `SOAL_MUTE` | 1 plays at no volume | 0 |
 | `SOAL_CARD` | the memory card image of slot A | `saves/card-a.raw` |
 | `SOAL_SCENE_SELECT` | 1 opens the game's own scene selector at each entry into the field | off |
+| `SOAL_SCENE` | start in this scene (`me201a`) about a second after launch, without the logos, the title or its menus | off |
+| `SOAL_SCT_TRACE` | file for the trace of the running field script, read by the editor | off |
+| `SOAL_SCT_DIR` | root directory of replacement or new disc files (scripts, maps), with `aliases.txt` for a new scene's map | off |
+| `SOAL_LUA_CHUNK` | a 32-bit PC Lua 5.2.4 bytecode chunk run as an auxiliary coroutine | off |
+| `SOAL_LUA_DIR` | root directory of scene chunks named `field/*.luac` | off |
+| `SOAL_LUA_CLOCK` | `retrace` or the game's `script` update clock | `script` with `SOAL_LUA_DIR`, otherwise `retrace` |
 | `SOAL_FRAMES` | stop after this many frames | run on |
 
 `bash tools/port/tests/title.sh`, `card.sh`, `select.sh` and `newgame.sh` test the port without a window
 (Git Bash on Windows).
+
+The asset explorer's `sct_lua` command exports SCT as a restricted Lua-syntax listing and reassembles it
+byte for byte. `SOAL_SCT_DIR` lets the port load an edited SCT from a separate directory. `SOAL_LUA_DIR`
+loads a matching bytecode chunk when a field SCT loads and closes its VM on scene unload. The optional Lua
+VM offers `scene.frame()`, `scene.wait(frames)` (script updates), `scene.wait_retraces(count)` and
+`scene.trace(text)` as an auxiliary
+coroutine; its flag API calls the game's SCT command dispatcher, while other scene commands are pending.
+`tools/lua/build_cooker.py` builds PC32 and
+PowerPC32 bytecode cookers in WSL/Linux, and `tools/lua/test_vm.py` checks their ABI and the PC VM.
+`tools/assets/lua_to_sct.py` compiles literal flag and wait calls into a loop prelude in an existing SCT;
+other Lua statements are rejected. Two standalone GameCube DOLs built with devkitPPC run a cooked
+PowerPC32 chunk in Dolphin, one embedded and one read from a separate file on a test disc; integration
+with the game and full scene replacement remain open.
 
 ## Tools
 
@@ -87,3 +106,4 @@ Settings are environment variables. The ones most used:
   decompresses them, exports textures, banners and sounds, and disassembles the field scripts.
 - [tools/soa-editor](tools/soa-editor/README.md): a native viewer for the scripts and the models, with FBX
   export.
+- [tools/lua](tools/lua): Lua bytecode cookers, PC VM tests and standalone GameCube VM probes.

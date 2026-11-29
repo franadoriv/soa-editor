@@ -79,7 +79,7 @@ extern void fn_80298FE4(s32);
 extern void fn_8028A8C0(sb_geffTexturedVertex *,s32,s32);
 
 /* [V] The lookup is expanded at both manager states in the reference. */
-#define UNK_801491CC_STATUS(work,result) do { \
+#define SB_GEFF_STATUS(work,result) do { \
     sb_geffTextureOrEventRecord *texture; sb_geffEventRequestStatus *textureStatus; \
     if ((work) != 0 && (work)->resource != 0 && \
         (texture = scptEventFindLowestOrderRecord(9,(u16)(work)->resource->actorId)) != 0) { \
@@ -91,7 +91,7 @@ extern void fn_8028A8C0(sb_geffTexturedVertex *,s32,s32);
 
 /* [I] Auto-inlined normalization preserves the original first two literal slots;
  * the unreferenced out-of-line copy is eligible for linker dead stripping. */
-static void unk_801491CC_normalize(sb_geffWork *work)
+static void sbGeffNormalize(sb_geffWork *work)
 {
     if (work->colorOffsets.red == -1.0f && work->colorOffsets.green == -1.0f && work->colorOffsets.blue == -1.0f) {
         work->colorOffsets.blue = work->colorOffsets.green = work->colorOffsets.red = 0.0f;
@@ -100,7 +100,7 @@ static void unk_801491CC_normalize(sb_geffWork *work)
 
 const char sb_geffManagerResourceName[4] = "man";
 
-static inline s32 unk_801491CC_scene(void)
+static inline s32 sbGeffScene(void)
 {
     s32 result = 0;
     if (lbl_80311AC0.sceneId >= 500 && lbl_80311AC0.sceneId < 600) result = 1;
@@ -134,7 +134,7 @@ void sb_geff_man(UnkTask *task)
         work->initialized = 1;
         task->unk19[0] = 1;
     case 1:
-        UNK_801491CC_STATUS(work,requestState);
+        SB_GEFF_STATUS(work,requestState);
         switch (requestState) {
         case 0: break;
         case 1: task->unk19[0] = 2; break;
@@ -143,7 +143,7 @@ void sb_geff_man(UnkTask *task)
         break;
     case 2:
         if (sb_geffStepChildSchedule(managerWork,0) == 0) task->unk19[0] = 1;
-        UNK_801491CC_STATUS(work,requestState);
+        SB_GEFF_STATUS(work,requestState);
         if (requestState == 2) {
             sb_geffResetScheduledChildren(work);
             task->unk19[0] = 1;
@@ -353,13 +353,13 @@ void sb_geff_smoke3(UnkTask *task)
                     fn_80299040(work->texture);
                     drawStatePush(&emitter->drawState);
                 }
-            } else if (!unk_801491CC_scene()) {
+            } else if (!sbGeffScene()) {
                 actorUpdateResult = scptTskUpdateActor(work);
             }
-        } else if (!unk_801491CC_scene()) {
+        } else if (!sbGeffScene()) {
             actorUpdateResult = scptTskUpdateActor(work);
         }
-        if (unk_801491CC_scene()) return;
+        if (sbGeffScene()) return;
         if (actorUpdateResult != 0 && parameters->values[17].u != 0 && scptTskConsumeActorTaskRequest(work) == 1) {
             ((sb_geffWork *)task->unk24)->startRequested = 1;
             task->unk19[0] = 2;
@@ -516,7 +516,7 @@ void sb_geffInitSmokeEmitterController(sb_geffWork *work,sb_geffSmokeEmitterCont
     work->colorOffsets.red = effColorByteToSignedFloat(red);
     work->colorOffsets.green = effColorByteToSignedFloat(green);
     work->colorOffsets.blue = effColorByteToSignedFloat(blue);
-    unk_801491CC_normalize(work);
+    sbGeffNormalize(work);
     work->unk176 = parameters->values[23].u != 0 ? 0 : 3;
     emitter->orientationMode = parameters->values[24].s;
     arcDegrees = parameters->values[26].f;
@@ -757,7 +757,7 @@ void sb_geffSmokeParticleTask(UnkTask *task)
         (emitter->flags & 2)) drawStatePop(0);
 }
 
-#define UNK_801491CC_PUSH() do { njPushMatrixEx(); fn_80286EE8(); fn_8028B498(); } while (0)
+#define SB_GEFF_PUSH() do { njPushMatrixEx(); fn_80286EE8(); fn_8028B498(); } while (0)
 
 void sb_geffDrawSmokeParticle(sb_geffWork *work,sb_geffWork *emitterWork)
 {
@@ -785,7 +785,7 @@ void sb_geffDrawSmokeParticle(sb_geffWork *work,sb_geffWork *emitterWork)
             work->angles.z = particleRoll;
             break;
         case 1:
-            UNK_801491CC_PUSH();
+            SB_GEFF_PUSH();
             spritePitchHeading.z = 0;
             spritePitchHeading.y = particle->heading;
             spritePitchHeading.x = emitter->pitch;
@@ -797,7 +797,7 @@ void sb_geffDrawSmokeParticle(sb_geffWork *work,sb_geffWork *emitterWork)
             njPopMatrixEx();
             break;
         case 2:
-            UNK_801491CC_PUSH();
+            SB_GEFF_PUSH();
             spriteHeading.z = 0;
             spriteHeading.x = 0;
             spriteHeading.y = particle->heading;
@@ -813,7 +813,7 @@ void sb_geffDrawSmokeParticle(sb_geffWork *work,sb_geffWork *emitterWork)
             work->angles.z += particleRoll;
             break;
         case 4:
-            UNK_801491CC_PUSH();
+            SB_GEFF_PUSH();
             njUnitMatrix(0);
             njTranslateEx(&work->worldPosition);
             njRotateEx(&work->worldAngles,0);
@@ -823,7 +823,7 @@ void sb_geffDrawSmokeParticle(sb_geffWork *work,sb_geffWork *emitterWork)
             njPopMatrixEx();
             break;
         }
-        UNK_801491CC_PUSH();
+        SB_GEFF_PUSH();
         njTranslateEx(&work->position);
         njRotateEx(&work->angles,1);
         drawCenteredTexturedQuad(quad);
@@ -837,7 +837,7 @@ void sb_geffDrawSmokeParticle(sb_geffWork *work,sb_geffWork *emitterWork)
             work->angles.z = particleRoll;
             break;
         case 1:
-            UNK_801491CC_PUSH();
+            SB_GEFF_PUSH();
             modelPitchHeading.z = 0;
             modelPitchHeading.y = particle->heading;
             modelPitchHeading.x = emitter->pitch;
@@ -849,7 +849,7 @@ void sb_geffDrawSmokeParticle(sb_geffWork *work,sb_geffWork *emitterWork)
             njPopMatrixEx();
             break;
         case 2:
-            UNK_801491CC_PUSH();
+            SB_GEFF_PUSH();
             modelHeading.z = 0;
             modelHeading.x = 0;
             modelHeading.y = particle->heading;
@@ -866,7 +866,7 @@ void sb_geffDrawSmokeParticle(sb_geffWork *work,sb_geffWork *emitterWork)
             work->angles.z = particle->emitterAngles.z + particleRoll;
             break;
         case 4:
-            UNK_801491CC_PUSH();
+            SB_GEFF_PUSH();
             njUnitMatrix(0);
             njTranslateEx(&work->worldPosition);
             njRotateEx(&work->worldAngles,0);

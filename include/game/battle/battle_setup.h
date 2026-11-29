@@ -2,6 +2,7 @@
 #define GAME_BATTLE_BATTLE_SETUP_H
 
 #include "game/task.h"
+#include "game/system/character_record.h"
 
 /* [V] Field widths, offsets and array strides follow all eight full bodies.
  * [I] These partial storage views do not recover historical type names. */
@@ -38,17 +39,7 @@ typedef struct battlePartyProperties {
     battleCharacterProperties characters[6]; s16 maximumSpirit, initialSpirit;
     u8 unk2D4[2]; s8 unk2D6; u8 unk2D7, unk2D8;
 } battlePartyProperties;
-typedef struct battleCharacterRecord {
-    u8 unk0[0xC]; u8 unkC, currentMp, maximumMp, weaponElement; s16 weaponId, armorId, accessoryId;
-    u8 unk16[2]; s16 currentHp, maximumHp, spiritGain; u8 unk1E[2]; s16 unk20, unk22;
-    u8 unk24[0x16]; s16 primaryStats[5]; u8 unk44[0x18];
-} battleCharacterRecord;
 typedef struct battleInventoryEntry { s16 itemId; s8 count; u8 unk3; } battleInventoryEntry;
-typedef struct battlePlayerStateView {
-    battleCharacterRecord characters[6]; u8 unk228[0x100]; s8 partyMembers[4];
-    u8 unk32C[0x24]; s32 unk350; u8 unk354[0x3C0];
-    battleInventoryEntry consumableItems[80];
-} battlePlayerStateView;
 typedef struct battleEncounterState {
     u8 unk0, unk1; s8 unk2, unk3; u8 unk4, unk5; s16 maximumSpirit, currentSpirit, availableSpirit, unkC;
     s16 unkE[8][2]; u8 unk2E[2]; u32 unk30, unk34;
@@ -71,7 +62,6 @@ typedef struct battleEnemyTemplateChunk { battleEnemyTemplate enemyTemplate; u8 
 typedef char battleActorSizeCheck[sizeof(battleActorStats) == 0x114 ? 1 : -1];
 typedef char battleCharacterBaseSizeCheck[sizeof(battleCharacterBase) == 0x98 ? 1 : -1];
 typedef char battleCharacterPropertiesSizeCheck[sizeof(battleCharacterProperties) == 0x78 ? 1 : -1];
-typedef char battleCharacterRecordSizeCheck[sizeof(battleCharacterRecord) == 0x5C ? 1 : -1];
 typedef char battleEnemyTemplateChunkSizeCheck[sizeof(battleEnemyTemplateChunk) == 0x2AC ? 1 : -1];
 typedef char battleEncounterStateSizeCheck[sizeof(battleEncounterState) == 0x178 ? 1 : -1];
 typedef char battleEncounterRosterSizeCheck[sizeof(battleEncounterRoster) == 0x26 ? 1 : -1];

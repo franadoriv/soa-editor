@@ -8,10 +8,9 @@
 typedef struct statusMenuHelperContextView {
     u32 unk0; void *ship; u8 unk8[0x270]; UnkTask *vmResultsWidget;
 } statusMenuHelperContextView;
-typedef struct Unk_80193F28_Resource { u8 unk0[0x18]; u16 unk18; } Unk_80193F28_Resource;
-typedef struct Unk_80193F28_Container { u32 unk0; Unk_80193F28_Resource *unk4; } Unk_80193F28_Container;
-typedef struct Unk_80193F28_Work { u8 unk0[0xBC]; Unk_80193F28_Container *unkBC; } Unk_80193F28_Work;
-typedef struct statusMenuRankAndCompanionView { u8 unk0[0x331]; char companionName[0x17]; s16 rankScore; } statusMenuRankAndCompanionView;
+typedef struct statusMenuHelperResource { u8 unk0[0x18]; u16 unk18; } statusMenuHelperResource;
+typedef struct statusMenuHelperContainer { u32 unk0; statusMenuHelperResource *unk4; } statusMenuHelperContainer;
+typedef struct statusMenuHelperWork { u8 unk0[0xBC]; statusMenuHelperContainer *unkBC; } statusMenuHelperWork;
 typedef struct statusMenuRumbleProbeView { u32 unk0,unk4; s32 rumbleMotorProbe; } statusMenuRumbleProbeView;
 typedef struct statusMenuJournalAndOptionsView {
     u8 unk0[0x70C]; s32 journalKind; u8 unk710[0x1A4]; s32 optionChoice;
@@ -26,8 +25,7 @@ typedef struct statusMenuShipSortState { s32 sortOrder,unk4; } statusMenuShipSor
 
 #ifdef __MWERKS__
 typedef char statusMenuHelperContextViewSize[sizeof(statusMenuHelperContextView)==0x27C?1:-1];
-typedef char Unk_80193F28_WorkSize[sizeof(Unk_80193F28_Work)==0xC0?1:-1];
-typedef char statusMenuRankAndCompanionViewSize[sizeof(statusMenuRankAndCompanionView)==0x34A?1:-1];
+typedef char statusMenuHelperWorkSizeCheck[sizeof(statusMenuHelperWork)==0xC0?1:-1];
 typedef char statusMenuJournalAndOptionsViewSize[sizeof(statusMenuJournalAndOptionsView)==0x8B8?1:-1];
 typedef char statusMenuJournalSelectionViewSize[sizeof(statusMenuJournalSelectionView)==0x48?1:-1];
 typedef char statusMenuShipSortStateSize[sizeof(statusMenuShipSortState)==8?1:-1];

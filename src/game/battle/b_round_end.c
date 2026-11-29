@@ -82,7 +82,7 @@ void bUpdateRoundEnd(void)
     case 0:
         lbl_80347344 = 1;
         bRoundEndPendingDefeats.actorMask = 0;
-        partyRecords = (bResultCharacterRecordView *)&lbl_8030B7F4;
+        partyRecords = (bResultCharacterRecordView *)&gameState;
         for (actorSlot = 0; actorSlot <= 11; actorSlot++) {
             actorStats = (bRoundEndActorStatsView *)lbl_80309DE4[actorSlot];
             if (battleIsSlotActive((s8)actorSlot)) {

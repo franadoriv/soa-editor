@@ -62,7 +62,7 @@ static inline void copy_values(bResultCharacter *resultEntry,
 
 static inline bResultCharacterRecordView *record_at(s32 index)
 {
-    return &((bResultCharacterRecordView *)&lbl_8030B7F4)[index];
+    return &((bResultCharacterRecordView *)&gameState)[index];
 }
 
 /* ORIGINAL_BUG: bApplyVictoryRewards - state 2 divides by count even when none of the four actors is available and count is zero. */
@@ -119,9 +119,9 @@ void bApplyVictoryRewards(void)
         lbl_803082F8.experiencePerMember = experiencePerMember;
         lbl_803082F8.skillExperienceAward = encounterState->skillExperienceReward;
         lbl_803082F8.moneyAward = encounterState->goldReward;
-        lbl_8030B7F4.money = (s32)((u32)lbl_8030B7F4.money + (u32)encounterState->goldReward);
-        if (lbl_8030B7F4.money > 99999999) {
-            lbl_8030B7F4.money = 99999999;
+        gameState.money = (s32)((u32)gameState.money + (u32)encounterState->goldReward);
+        if (gameState.money > 99999999) {
+            gameState.money = 99999999;
         }
         for (index = 0; index < 3; index++) {
             results->items[index].itemId = -1;
@@ -161,7 +161,7 @@ void bApplyVictoryRewards(void)
             if (lbl_80347370 == 0 && !(lbl_80310B3C.unkC8 & 0x200)) {
                 battleStorePartySlotStats(index);
             }
-            characterId = lbl_8030B7F4.partyMembers[index];
+            characterId = gameState.party[index];
             if (characterId == -1) {
                 break;
             }
@@ -202,7 +202,7 @@ void bApplyVictoryRewards(void)
         }
         for (index = 0; index <= 3; index++) {
             s32 weaponElement;
-            characterId = lbl_8030B7F4.partyMembers[index];
+            characterId = gameState.party[index];
             if (characterId == -1) {
                 break;
             }
@@ -210,7 +210,7 @@ void bApplyVictoryRewards(void)
                 weaponElement = (s8)lbl_80309DE4[index]->weaponElement;
                 for (subIndex = 0; subIndex <= 3; subIndex++) {
                     if (battleIsSlotActive((s8)subIndex)) {
-                        s32 targetCharacterId = lbl_8030B7F4.partyMembers[subIndex];
+                        s32 targetCharacterId = gameState.party[subIndex];
                         s32 skillExperience;
                         s32 skillExperienceAward;
                         if (targetCharacterId == -1) {
@@ -228,7 +228,7 @@ void bApplyVictoryRewards(void)
         }
         for (index = 0; index <= 3; index++) {
             if (battleIsSlotActive((s8)index)) {
-                characterId = lbl_8030B7F4.partyMembers[index];
+                characterId = gameState.party[index];
                 if (characterId == -1) {
                     break;
                 }
@@ -240,8 +240,8 @@ void bApplyVictoryRewards(void)
         }
         memFree(previousPartyStats);
         partyRecalcDerivedStats();
-        memCopy(lbl_8030B7F4.consumableItems, current_state()->consumableItems, 0x140);
-        lbl_8030B7F4.defeatedEnemyCount = current_state()->defeatedEnemyCount;
+        memCopy(gameState.inventory.groups.items, current_state()->consumableItems, 0x140);
+        gameState.defeatedEnemyCount = current_state()->defeatedEnemyCount;
         for (index = 0; index < 3; index++) {
             s32 itemId = results->items[index].itemId;
             if (itemId != -1) {
@@ -259,14 +259,14 @@ void bApplyVictoryRewards(void)
             break;
         }
         lbl_8034737C = 6;
-        lbl_8030B7F4.victoryCount++;
-        if (lbl_8030B7F4.victoryCount > 30000) {
-            lbl_8030B7F4.victoryCount = 30000;
+        gameState.victoryCount++;
+        if (gameState.victoryCount > 30000) {
+            gameState.victoryCount = 30000;
         }
-        if (lbl_8030B7F4.victoryCount % 10 == 0) {
-            lbl_8030B7F4.rankScore++;
-            if (lbl_8030B7F4.rankScore > 255) {
-                lbl_8030B7F4.rankScore = 255;
+        if (gameState.victoryCount % 10 == 0) {
+            gameState.rankScore++;
+            if (gameState.rankScore > 255) {
+                gameState.rankScore = 255;
             }
             playerCalcRank();
         }

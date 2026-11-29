@@ -1,4 +1,5 @@
 #include "game/shop/wshop_sell_and_bounty.h"
+#include "game/system/game_state.h"
 
 typedef wshopPanelTask Task;
 typedef wshopPanelAnimation Animation;
@@ -30,11 +31,6 @@ typedef struct StatsUI { ActorPanel actors[4]; ShipPanel ship[4]; } StatsUI;
 typedef struct ShopRoot {
     u8 unk0[0x24]; wshopSellWork *work; StatsUI *comparisons; ShopList *stock; wshopSellInventory *inventory;
 } ShopRoot;
-typedef struct GameState {
-    u8 unk0[0x34C]; u32 currency;
-    u8 unk350[4]; Item weapons[80],armor[80],accessory[80],ship[80];
-    u8 unk854[0x140]; Item consumable[30],special[40],other[40]; u8 unkB4C[0xA1C]; s8 shipId; u8 unk1569[0x17]; s16 shipWeapons[5],shipAccessories[3];
-} GameState;
 typedef struct TextRecord { const char *unk0,*unk4,*unk8; u8 unkC[0x1C]; } TextRecord;
 typedef struct DetailRecord { u8 unk0[4]; const char *unk4; u8 unk8[0x60]; } DetailRecord;
 typedef struct ShortRecord { const char *unk0; u8 unk4[0xC]; } ShortRecord;
@@ -59,14 +55,12 @@ typedef char ShipPanelSize[sizeof(ShipPanel) == 0xA8 ? 1 : -1];
 typedef char ActorValuesSize[sizeof(ActorValues) == 0x34 ? 1 : -1];
 typedef char ActorPanelSize[sizeof(ActorPanel) == 0x9C ? 1 : -1];
 typedef char StatsUISize[sizeof(StatsUI) == 0x510 ? 1 : -1];
-typedef char GameStateSize[sizeof(GameState) == 0x1590 ? 1 : -1];
 typedef char TextRecordSize[sizeof(TextRecord) == 0x28 ? 1 : -1];
 typedef char DetailRecordSize[sizeof(DetailRecord) == 0x68 ? 1 : -1];
 typedef char ShortRecordSize[sizeof(ShortRecord) == 0x10 ? 1 : -1];
 #endif
 
 extern ShopRoot *lbl_803471B8;
-extern GameState lbl_8030B7F4;
 extern MenuSpriteResources lbl_803082D0;
 extern Labels lbl_802EBF60;
 extern TextRecord lbl_802ED258[];
@@ -554,20 +548,20 @@ void payoutPendingCurrencyStep(Task *task)
     u32 pending = work->pendingMoney;
     if (work->pendingMoney != 0) {
         if (lbl_80311A60[0]->pressedButtons & 0x100) {
-            lbl_8030B7F4.currency += pending;
+            gameState.money += pending;
             work->pendingMoney = 0;
-            if ((s32)lbl_8030B7F4.currency >= 99999999)
-                lbl_8030B7F4.currency = 99999999;
+            if ((s32)((u32)gameState.money) >= 99999999)
+                gameState.money = 99999999;
         } else if (work->pendingMoney <= work->moneyTransferStep) {
-            lbl_8030B7F4.currency += work->pendingMoney;
+            gameState.money += work->pendingMoney;
             work->pendingMoney = 0;
-            if ((s32)lbl_8030B7F4.currency >= 99999999)
-                lbl_8030B7F4.currency = 99999999;
+            if ((s32)((u32)gameState.money) >= 99999999)
+                gameState.money = 99999999;
         } else {
             work->pendingMoney = work->pendingMoney - work->moneyTransferStep;
-            lbl_8030B7F4.currency += ((wshopSellWork *)task->control)->moneyTransferStep;
-            if ((s32)lbl_8030B7F4.currency >= 99999999)
-                lbl_8030B7F4.currency = 99999999;
+            gameState.money += ((wshopSellWork *)task->control)->moneyTransferStep;
+            if ((s32)((u32)gameState.money) >= 99999999)
+                gameState.money = 99999999;
         }
     }
 }
@@ -743,7 +737,7 @@ s32 wshopCollectSellableMiscItems(Item **output)
     Item *item;
     for (i = 0; i < 110; ++i) output[i] = 0;
     for (i = 0; i < 40; ++i) {
-        item = &lbl_8030B7F4.special[i];
+        item = (Item *)(&gameState.inventory.groups.shipWeapons[i]);
         if (item->itemId != -1) {
             rate = itemGetSellRatePercent(item->itemId);
             if (rate == 0) price = 0;
@@ -753,7 +747,7 @@ s32 wshopCollectSellableMiscItems(Item **output)
         }
     }
     for (i = 0; i < 40; ++i) {
-        item = &lbl_8030B7F4.other[i];
+        item = (Item *)(&gameState.inventory.groups.shipAccessories[i]);
         if (item->itemId != -1) {
             rate = itemGetSellRatePercent(item->itemId);
             if (rate == 0) price = 0;
@@ -763,7 +757,7 @@ s32 wshopCollectSellableMiscItems(Item **output)
         }
     }
     for (i = 0; i < 30; ++i) {
-        item = &lbl_8030B7F4.consumable[i];
+        item = (Item *)(&gameState.inventory.groups.shipItems[i]);
         if (item->itemId != -1) {
             rate = itemGetSellRatePercent(item->itemId);
             if (rate == 0) price = 0;
@@ -978,10 +972,10 @@ void shopSellMenuUpdate(wshopSellTask *task) {
         task->work->children[2]->control->hidden = 1;
         wshopResetButtonRepeat();
         wshopLoadPartyAndShipStatus();
-        task->inventory->first[3].count = wshopCollectSellableEquipment(lbl_8030B7F4.ship, task->inventory->first[3].items, 0x50U);
-        task->inventory->first[0].count = wshopCollectSellableEquipment(lbl_8030B7F4.weapons, task->inventory->first[0].items, 0x50U);
-        task->inventory->first[1].count = wshopCollectSellableEquipment(lbl_8030B7F4.armor, task->inventory->first[1].items, 0x50U);
-        task->inventory->first[2].count = wshopCollectSellableEquipment(lbl_8030B7F4.accessory, task->inventory->first[2].items, 0x50U);
+        task->inventory->first[3].count = wshopCollectSellableEquipment((Item *)(gameState.inventory.groups.items), task->inventory->first[3].items, 0x50U);
+        task->inventory->first[0].count = wshopCollectSellableEquipment((Item *)(gameState.inventory.groups.weapons), task->inventory->first[0].items, 0x50U);
+        task->inventory->first[1].count = wshopCollectSellableEquipment((Item *)(gameState.inventory.groups.armor), task->inventory->first[1].items, 0x50U);
+        task->inventory->first[2].count = wshopCollectSellableEquipment((Item *)(gameState.inventory.groups.accessories), task->inventory->first[2].items, 0x50U);
         task->inventory->count = wshopCollectSellableMiscItems(task->inventory->items);
         return;
     case 1:                                         
@@ -1378,7 +1372,7 @@ updateRowSelection:
                     animSetStateAndDelay(task->work->children[2]->animation, 0xFU, 3U);
                     lbl_803471B8->work->pendingMoney = itemSellAdjustQuantity(0, &task->work->quantity, (s16) wshopGetSelectedSellItemId((Task *) task));
                     workAtInitialPreview = lbl_803471B8->work;
-                    workAtInitialPreview->resultingMoney = workAtInitialPreview->pendingMoney + lbl_8030B7F4.currency;
+                    workAtInitialPreview->resultingMoney = workAtInitialPreview->pendingMoney + ((u32)gameState.money);
                     workAtInitialPreviewLimit = lbl_803471B8->work;
                     if ((u32) workAtInitialPreviewLimit->resultingMoney >= 0x05F5E0FFU) {
                         workAtInitialPreviewLimit->resultingMoney = 0x3B9AC9FF;
@@ -1450,7 +1444,7 @@ refreshSelectedItem:
         task->work->selectedItemOrEntry = wshopGetSelectedSellItemId((Task *) task);
         lbl_803471B8->work->pendingMoney = itemSellAdjustQuantity(0, &task->work->quantity, (s16) wshopGetSelectedSellItemId((Task *) task));
         workAtQuantityPreview = lbl_803471B8->work;
-        workAtQuantityPreview->resultingMoney = workAtQuantityPreview->pendingMoney + lbl_8030B7F4.currency;
+        workAtQuantityPreview->resultingMoney = workAtQuantityPreview->pendingMoney + ((u32)gameState.money);
         workAtQuantityPreviewLimit = lbl_803471B8->work;
         if ((u32) workAtQuantityPreviewLimit->resultingMoney >= 0x05F5E0FFU) {
             workAtQuantityPreviewLimit->resultingMoney = 0x3B9AC9FF;
@@ -1498,10 +1492,10 @@ refreshSelectedItem:
             }
             workAtRemoval = task->work;
             itemRemoveFromInventory((s32) (s16) workAtRemoval->selectedItemOrEntry, (s32) (u8) workAtRemoval->quantity);
-            task->inventory->first[3].count = wshopCollectSellableEquipment(lbl_8030B7F4.ship, task->inventory->first[3].items, 0x50U);
-            task->inventory->first[0].count = wshopCollectSellableEquipment(lbl_8030B7F4.weapons, task->inventory->first[0].items, 0x50U);
-            task->inventory->first[1].count = wshopCollectSellableEquipment(lbl_8030B7F4.armor, task->inventory->first[1].items, 0x50U);
-            task->inventory->first[2].count = wshopCollectSellableEquipment(lbl_8030B7F4.accessory, task->inventory->first[2].items, 0x50U);
+            task->inventory->first[3].count = wshopCollectSellableEquipment((Item *)(gameState.inventory.groups.items), task->inventory->first[3].items, 0x50U);
+            task->inventory->first[0].count = wshopCollectSellableEquipment((Item *)(gameState.inventory.groups.weapons), task->inventory->first[0].items, 0x50U);
+            task->inventory->first[1].count = wshopCollectSellableEquipment((Item *)(gameState.inventory.groups.armor), task->inventory->first[1].items, 0x50U);
+            task->inventory->first[2].count = wshopCollectSellableEquipment((Item *)(gameState.inventory.groups.accessories), task->inventory->first[2].items, 0x50U);
             task->inventory->count = wshopCollectSellableMiscItems(task->inventory->items);
             if (wshopGetSelectedSellItemId((Task *) task) == -1) {
                 cursorAfterSale = task->work->children[8]->cursor;

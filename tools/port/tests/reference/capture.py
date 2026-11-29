@@ -4,6 +4,7 @@
     python tools/port/tests/reference/capture.py NAME [--backend B] [--frames N] [--seconds N]
                                                   [--first POLL | --pad SCRIPT | --no-input]
                                                   [--card IMAGE] [--fast-disc] [--corrected]
+                                                  [--image DISC] [--dir FOLDER]
 
 Runs Dolphin on the user's disc image with a settings folder of its own, build/reference/NAME (emptied
 first; ignored by git), no memory card, unlimited speed, and dumps every frame it presents as a PNG
@@ -19,6 +20,9 @@ the input in the port's own form instead (SOAL_PAD, docs/port.md): `first[-last]
 comma-separated, in retraces, with the buttons A B X Y Z L R START UP DOWN LEFT RIGHT and the main
 stick as STICK_UP STICK_DOWN STICK_LEFT STICK_RIGHT; with a period the buttons are held for the first
 five retraces of every period.
+
+--image: another disc image than the user's .rvz (a modified one, for instance). --dir: the settings and
+capture folder, instead of build/reference/NAME.
 
 --card: a memory card image for slot A (a copy is used, NAME/GC/MemoryCardA.USA.raw, and stays there
 with what the game wrote to it); without it the slot is empty.
@@ -121,15 +125,16 @@ def main():
     parser.add_argument("--corrected", action="store_true")
     parser.add_argument("--dolphin", default=str(ROOT / "build" / "tools" / "dolphin" / "Dolphin-x64" / "Dolphin.exe"))
     parser.add_argument("--image", help="the disc image (default: the .rvz in orig/GEAE8P)")
+    parser.add_argument("--dir", help="the settings and capture folder (default: build/reference/NAME)")
     args = parser.parse_args()
 
     program = pathlib.Path(args.dolphin)
     if not program.is_file():
         sys.exit("no Dolphin at %s (see this file's header)" % program)
-    image = pathlib.Path(args.image) if args.image else next((ROOT / "orig" / "GEAE8P").glob("*.rvz"), None)
+    image = pathlib.Path(args.image).resolve() if args.image else next((ROOT / "orig" / "GEAE8P").glob("*.rvz"), None)
     if image is None or not image.is_file():
         sys.exit("no disc image: orig/GEAE8P/*.rvz, or --image")
-    user = ROOT / "build" / "reference" / args.name
+    user = pathlib.Path(args.dir).resolve() if args.dir else ROOT / "build" / "reference" / args.name
     if user.exists():
         shutil.rmtree(user)
     (user / "Config").mkdir(parents=True)

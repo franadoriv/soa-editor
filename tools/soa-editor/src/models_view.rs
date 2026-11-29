@@ -1,16 +1,18 @@
-//! The Models mode of the editor: MLD files, records, models and motions, an orbit viewport rendered
-//! by `render.rs`, motion playback, and the model's architecture: the object tree, an inspector for
+//! The Models document of the editor: MLD files, records, models and motions, an orbit viewport drawn on
+//! the graphics card (`gpu.rs`; by `render.rs` on the CPU when there is none), motion playback, and the model's architecture: the object tree, an inspector for
 //! one object (transform, eval flags, motion record, vertex and polygon chunks) and the raw record.
 
 use crate::fbx_export;
+use crate::gpu;
 use crate::ninja::njcm::{Poly, Tree};
-use crate::ninja::pose::{self, Mark};
+use crate::ninja::pose::{self, Mark, Tri};
 use crate::paths;
 use crate::render::{self, Camera, Options, NO_OBJECT};
 use crate::scene::{LoadedModel, ModelFile};
 use eframe::egui::{self, Color32, RichText};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Tab {
@@ -65,7 +67,6 @@ impl TreeInfo {
 pub struct ModelsState {
     files: Vec<PathBuf>,
     root: PathBuf,
-    filter: String,
     file: Option<ModelFile>,
     file_name: String,
     record: usize,
@@ -81,6 +82,9 @@ pub struct ModelsState {
     cam: Option<Camera>,
     opts: Options,
     skeleton: bool,
+    /// The picture: on the graphics card (its size in pixels), or on the CPU (in points).
+    gpu: Option<gpu::Viewport>,
+    shown: Option<egui::TextureId>,
     texture: Option<egui::TextureHandle>,
     dirty: bool,
     size: (usize, usize),
@@ -91,8 +95,12 @@ pub struct ModelsState {
     selected: Option<usize>,
     collapsed: HashSet<usize>,
     scroll_to_selected: bool,
-    /// From the last render: object per pixel, object origins, triangles drawn per object.
+    /// From the last render: object per pixel (CPU) or the triangles (GPU, for picking), object origins,
+    /// triangles drawn per object; pictures drawn and the last object found under the pointer.
     ids: Vec<u32>,
+    tris: Vec<Tri>,
+    draws: u64,
+    hover: Option<((usize, usize), u64, Option<usize>)>,
     joints: Vec<Option<[f32; 3]>>,
     drawn: Vec<u32>,
     /// Result of the last FBX export.
@@ -104,7 +112,6 @@ impl ModelsState {
         ModelsState {
             files: Vec::new(),
             root: PathBuf::new(),
-            filter: String::new(),
             file: None,
             file_name: String::new(),
             record: 0,
@@ -120,6 +127,8 @@ impl ModelsState {
             cam: None,
             opts: Options::default(),
             skeleton: false,
+            gpu: None,
+            shown: None,
             texture: None,
             dirty: true,
             size: (0, 0),
@@ -130,10 +139,19 @@ impl ModelsState {
             collapsed: HashSet::new(),
             scroll_to_selected: false,
             ids: Vec::new(),
+            tris: Vec::new(),
+            draws: 0,
+            hover: None,
             joints: Vec::new(),
             drawn: Vec::new(),
             export_note: None,
         }
+    }
+
+    /// Draw on the graphics card from now on.
+    pub fn set_gpu(&mut self, gpu: Arc<gpu::Gpu>) {
+        self.gpu = Some(gpu::Viewport::new(gpu));
+        self.dirty = true;
     }
 
     /// Write the selected model, its skeleton, skin, textures and the record's motions to
@@ -178,8 +196,10 @@ impl ModelsState {
         match ModelFile::open(path) {
             Ok(f) => {
                 self.file_name = path.strip_prefix(&self.root).unwrap_or(path).to_string_lossy().replace('\\', "/");
+                // the first record that has a model (a map's first records are often lights or zones)
+                let first = f.mld.records.iter().position(|r| r.models.iter().any(|m| m.is_some())).unwrap_or(0);
                 self.file = Some(f);
-                self.select_record(0);
+                self.select_record(first);
             }
             Err(e) => self.error = Some(e),
         }
@@ -297,7 +317,16 @@ impl ModelsState {
         if w < 8 || h < 8 {
             return;
         }
+        self.draws += 1;
         let opts = Options { highlight: self.selected.is_some(), ..self.opts };
+        if let Some(vp) = &mut self.gpu {
+            vp.set_mesh(&posed.tris, &model.textures);
+            self.shown = Some(vp.draw(&cam, [w as u32, h as u32], opts));
+            self.ids.clear();
+            self.tris = posed.tris;
+            self.joints = posed.joints;
+            return;
+        }
         let mut frame = render::render(&posed.tris, &model.textures, &cam, w, h, opts);
         if self.skeleton
             && let Some(info) = &self.info
@@ -313,88 +342,93 @@ impl ModelsState {
         self.joints = posed.joints;
     }
 
-    /// The object under a point of the viewport image.
-    fn object_at(&self, rect: egui::Rect, pos: egui::Pos2) -> Option<usize> {
+    /// The object under a point of the viewport image: from the CPU's ids, or a ray through the triangles.
+    fn object_at(&mut self, rect: egui::Rect, pos: egui::Pos2) -> Option<usize> {
         let (w, h) = self.size;
         if w == 0 || h == 0 || !rect.contains(pos) {
             return None;
         }
-        let x = ((pos.x - rect.min.x) / rect.width() * w as f32) as usize;
-        let y = ((pos.y - rect.min.y) / rect.height() * h as f32) as usize;
-        let id = *self.ids.get(y.min(h - 1) * w + x.min(w - 1))?;
-        (id != NO_OBJECT).then_some(id as usize)
+        let x = (((pos.x - rect.min.x) / rect.width() * w as f32) as usize).min(w - 1);
+        let y = (((pos.y - rect.min.y) / rect.height() * h as f32) as usize).min(h - 1);
+        if !self.ids.is_empty() {
+            let id = *self.ids.get(y * w + x)?;
+            return (id != NO_OBJECT).then_some(id as usize);
+        }
+        if let Some((at, draw, hit)) = self.hover
+            && at == (x, y)
+            && draw == self.draws
+        {
+            return hit;
+        }
+        let (cam, model) = (self.cam?, self.loaded.as_ref()?);
+        let opts = Options { highlight: self.selected.is_some(), ..self.opts };
+        let hit = render::pick(&self.tris, &model.textures, &cam, w, h, x, y, opts).map(|i| i as usize);
+        self.hover = Some(((x, y), self.draws, hit));
+        hit
     }
 
-    pub fn ui(&mut self, ui: &mut egui::Ui) {
-        let mut open = None;
-        egui::Panel::left("mld-files").default_size(190.0).show(ui, |ui| {
-            ui.heading("Model files");
-            ui.add(egui::TextEdit::singleline(&mut self.filter).hint_text("filter"));
-            let filter = self.filter.to_ascii_lowercase();
-            let shown: Vec<&PathBuf> = self
-                .files
-                .iter()
-                .filter(|p| filter.is_empty() || p.to_string_lossy().to_ascii_lowercase().contains(&filter))
-                .collect();
-            let row_h = ui.text_style_height(&egui::TextStyle::Body);
-            egui::ScrollArea::vertical().id_salt("mld-list").auto_shrink(false).show_rows(ui, row_h, shown.len(), |ui, range| {
-                for p in &shown[range] {
-                    let name = p.strip_prefix(&self.root).unwrap_or(p).to_string_lossy().replace('\\', "/");
-                    if ui.selectable_label(name == self.file_name, &name).clicked() {
-                        open = Some((*p).clone());
-                    }
-                }
-            });
-        });
-        if let Some(p) = open {
-            self.open(&p);
-        }
+    /// The disc's model files, its folder, and the file open (its path under that folder).
+    pub fn files(&self) -> &[PathBuf] {
+        &self.files
+    }
 
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
+    pub fn file_name(&self) -> &str {
+        &self.file_name
+    }
+
+    pub fn open_path(&mut self, path: &Path) {
+        self.open(path);
+    }
+
+    /// The Outliner: the file's records, and the record's models and motions.
+    pub fn outliner_ui(&mut self, ui: &mut egui::Ui) {
         let mut pick_record = None;
         let mut pick_model = None;
         let mut pick_motion = None;
-        if let Some(file) = &self.file {
-            egui::Panel::left("mld-contents").default_size(250.0).show(ui, |ui| {
-                ui.heading("Records");
-                egui::ScrollArea::vertical().id_salt("records").max_height(180.0).auto_shrink([false, true]).show(ui, |ui| {
-                    for r in &file.mld.records {
-                        let label = format!("#{} {}  ({} models, {} motions)", r.index, r.name, r.models.iter().flatten().count(), r.motions.iter().flatten().count());
-                        if ui.selectable_label(self.record == r.index, label).clicked() {
-                            pick_record = Some(r.index);
+        let Some(file) = &self.file else {
+            ui.label(RichText::new("No model file open: choose one in Content (Models).").color(Color32::GRAY));
+            return;
+        };
+        crate::workspace::section(ui, &format!("Records of {}", self.file_name));
+        egui::ScrollArea::vertical().id_salt("records").max_height(180.0).auto_shrink([false, true]).show(ui, |ui| {
+            for r in &file.mld.records {
+                let label = format!("#{} {}  ({} models, {} motions)", r.index, r.name, r.models.iter().flatten().count(), r.motions.iter().flatten().count());
+                if ui.selectable_label(self.record == r.index, label).clicked() {
+                    pick_record = Some(r.index);
+                }
+            }
+        });
+        if let Some(rec) = file.mld.records.get(self.record) {
+            crate::workspace::section(ui, "Models");
+            for (i, m) in rec.models.iter().enumerate() {
+                if m.is_some() && ui.selectable_label(self.model == Some(i), format!("model {i}")).clicked() {
+                    pick_model = Some(i);
+                }
+            }
+            crate::workspace::section(ui, "Motions");
+            if ui.selectable_label(self.motion.is_none(), "(none: bind pose)").clicked() {
+                pick_motion = Some(None);
+            }
+            let need = self.loaded.as_ref().map(|m| pose::motion_records(&m.tree));
+            egui::ScrollArea::vertical().id_salt("motions").auto_shrink(false).show(ui, |ui| {
+                for (i, off) in rec.motions.iter().enumerate() {
+                    let Some(off) = off else { continue };
+                    let (text, playable) = match file.motion(*off) {
+                        Ok((tag, Some(m))) => {
+                            let fits = need.is_some_and(|n| m.validate(n).is_ok());
+                            (format!("motion {i}  {tag}  {} frames{}{}", m.frames, if m.spline { "  spline" } else { "" }, if fits { "" } else { "  (other model)" }), fits)
                         }
+                        Ok((tag, None)) => (format!("motion {i}  {tag}"), false),
+                        Err(e) => (format!("motion {i}  error: {e}"), false),
+                    };
+                    let rt = if playable { RichText::new(text) } else { RichText::new(text).color(Color32::GRAY) };
+                    if ui.selectable_label(self.motion == Some(i), rt).clicked() {
+                        pick_motion = Some(Some(i));
                     }
-                });
-                ui.separator();
-                if let Some(rec) = file.mld.records.get(self.record) {
-                    ui.label(RichText::new("Models").strong());
-                    for (i, m) in rec.models.iter().enumerate() {
-                        if m.is_some() && ui.selectable_label(self.model == Some(i), format!("model {i}")).clicked() {
-                            pick_model = Some(i);
-                        }
-                    }
-                    ui.separator();
-                    ui.label(RichText::new("Motions").strong());
-                    if ui.selectable_label(self.motion.is_none(), "(none: bind pose)").clicked() {
-                        pick_motion = Some(None);
-                    }
-                    let need = self.loaded.as_ref().map(|m| pose::motion_records(&m.tree));
-                    egui::ScrollArea::vertical().id_salt("motions").auto_shrink(false).show(ui, |ui| {
-                        for (i, off) in rec.motions.iter().enumerate() {
-                            let Some(off) = off else { continue };
-                            let (text, playable) = match file.motion(*off) {
-                                Ok((tag, Some(m))) => {
-                                    let fits = need.is_some_and(|n| m.validate(n).is_ok());
-                                    (format!("motion {i}  {tag}  {} frames{}{}", m.frames, if m.spline { "  spline" } else { "" }, if fits { "" } else { "  (other model)" }), fits)
-                                }
-                                Ok((tag, None)) => (format!("motion {i}  {tag}"), false),
-                                Err(e) => (format!("motion {i}  error: {e}"), false),
-                            };
-                            let rt = if playable { RichText::new(text) } else { RichText::new(text).color(Color32::GRAY) };
-                            if ui.selectable_label(self.motion == Some(i), rt).clicked() {
-                                pick_motion = Some(Some(i));
-                            }
-                        }
-                    });
                 }
             });
         }
@@ -407,133 +441,158 @@ impl ModelsState {
         if let Some(m) = pick_motion {
             self.select_motion(m);
         }
+    }
 
+    /// The Details: the model's objects with the selected one's inspector, the model, the record.
+    pub fn details_ui(&mut self, ui: &mut egui::Ui) {
         let mut pick_object: Option<Option<usize>> = None;
-        egui::Panel::right("model-info").default_size(340.0).show(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.selectable_value(&mut self.tab, Tab::Objects, "Objects");
-                ui.selectable_value(&mut self.tab, Tab::Model, "Model");
-                ui.selectable_value(&mut self.tab, Tab::Record, "Record");
-            });
-            ui.separator();
-            if let Some(e) = &self.error {
-                ui.colored_label(Color32::from_rgb(255, 110, 110), e);
-                ui.separator();
-            }
-            match self.tab {
-                Tab::Objects => {
-                    if self.loaded.is_some() {
-                        pick_object = self.objects_tab(ui);
-                    } else {
-                        ui.label("Choose a model file, then a record and a model.");
-                    }
-                }
-                Tab::Model => self.model_tab(ui),
-                Tab::Record => self.record_tab(ui),
-            }
+        ui.horizontal(|ui| {
+            ui.selectable_value(&mut self.tab, Tab::Objects, "Objects");
+            ui.selectable_value(&mut self.tab, Tab::Model, "Model");
+            ui.selectable_value(&mut self.tab, Tab::Record, "Record");
         });
+        ui.separator();
+        if let Some(e) = &self.error {
+            ui.colored_label(Color32::from_rgb(255, 110, 110), e);
+            ui.separator();
+        }
+        match self.tab {
+            Tab::Objects => {
+                if self.loaded.is_some() {
+                    pick_object = self.objects_tab(ui);
+                } else {
+                    ui.label("Choose a model file, then a record and a model.");
+                }
+            }
+            Tab::Model => self.model_tab(ui),
+            Tab::Record => self.record_tab(ui),
+        }
         if let Some(n) = pick_object {
             self.select_object(n);
         }
+    }
 
-        egui::CentralPanel::default().show(ui, |ui| {
-            let mut hovered = None;
-            ui.horizontal(|ui| {
-                let label = if self.playing { "⏸ Pause" } else { "▶ Play" };
-                if ui.add_enabled(self.motion.is_some(), egui::Button::new(label)).clicked() {
-                    self.playing = !self.playing;
-                }
-                let max = self.frames.max(1) as f32;
-                if ui.add_enabled(self.motion.is_some(), egui::Slider::new(&mut self.frame, 0.0..=max).text("frame")).changed() {
-                    self.dirty = true;
-                }
-                ui.add(egui::Slider::new(&mut self.speed, 0.1..=3.0).text("speed"));
-                if ui.checkbox(&mut self.opts.textures, "textures").changed()
-                    | ui.checkbox(&mut self.opts.lighting, "lighting").changed()
-                    | ui.checkbox(&mut self.skeleton, "skeleton").changed()
-                {
-                    self.dirty = true;
-                }
-                if ui.button("Reset view").clicked() {
-                    self.cam = None;
-                    self.dirty = true;
-                }
-                let tip = "Write this model with its skeleton, skin, textures and every motion of the record that fits it to one FBX file under extracted/assets-output/fbx/";
-                if ui.add_enabled(self.loaded.is_some(), egui::Button::new("Export FBX")).on_hover_text(tip).clicked() {
-                    self.export_fbx();
-                }
-            });
-            if let Some(note) = &self.export_note {
-                ui.label(RichText::new(note).small());
+    /// The picture and its controls (motion, frame, speed, textures, lighting, skeleton, FBX export).
+    pub fn viewport_ui(&mut self, ui: &mut egui::Ui) {
+        let mut hovered = None;
+        ui.horizontal(|ui| {
+            let label = if self.playing { "⏸ Pause" } else { "▶ Play" };
+            if ui.add_enabled(self.motion.is_some(), egui::Button::new(label)).clicked() {
+                self.playing = !self.playing;
             }
-            let avail = ui.available_size();
-            let size = (avail.x.max(16.0) as usize, avail.y.max(16.0) as usize);
-            if size != self.size {
-                self.size = size;
+            let max = self.frames.max(1) as f32;
+            if ui.add_enabled(self.motion.is_some(), egui::Slider::new(&mut self.frame, 0.0..=max).text("frame")).changed() {
                 self.dirty = true;
             }
-            if self.playing && self.frames > 0 {
-                let dt = ui.input(|i| i.stable_dt).min(0.1);
-                self.frame = (self.frame + dt * self.fps * self.speed) % self.frames as f32;
-                self.dirty = true;
-                ui.ctx().request_repaint();
-            }
-            if self.dirty {
-                self.redraw(ui.ctx());
-            }
-            let Some(tex) = &self.texture else {
-                ui.centered_and_justified(|ui| ui.label("Choose a model."));
-                return;
-            };
-            let resp = ui.add(egui::Image::new(tex).fit_to_exact_size(avail).sense(egui::Sense::click_and_drag()));
-            if let Some(pos) = resp.hover_pos() {
-                hovered = self.object_at(resp.rect, pos);
-            }
-            if resp.clicked()
-                && let Some(pos) = resp.interact_pointer_pos()
+            ui.add(egui::Slider::new(&mut self.speed, 0.1..=3.0).text("speed"));
+            if ui.checkbox(&mut self.opts.textures, "textures").changed()
+                | ui.checkbox(&mut self.opts.lighting, "lighting").changed()
+                | ui.checkbox(&mut self.skeleton, "skeleton").changed()
             {
-                // a click picks the object under the pointer; the background clears the selection
-                let hit = self.object_at(resp.rect, pos);
-                self.select_object(hit);
-                if hit.is_some() {
-                    self.tab = Tab::Objects;
-                }
+                self.dirty = true;
             }
-            if let Some(n) = hovered {
-                let painter = ui.painter_at(resp.rect);
-                let what = if self.opts.pick_drawn { "drawn by" } else { "moved by" };
-                painter.text(resp.rect.left_bottom() + egui::vec2(8.0, -8.0), egui::Align2::LEFT_BOTTOM, format!("{what} object #{n}"), egui::FontId::proportional(14.0), Color32::from_rgb(230, 230, 230));
+            if ui.button("Reset view").clicked() {
+                self.cam = None;
+                self.dirty = true;
             }
-            if let Some(cam) = self.cam.as_mut() {
-                let d = resp.drag_delta();
-                if resp.dragged_by(egui::PointerButton::Primary) && d != egui::Vec2::ZERO {
-                    cam.yaw -= d.x * 0.01;
-                    cam.pitch = (cam.pitch + d.y * 0.01).clamp(-1.5, 1.5);
-                    self.dirty = true;
-                }
-                if resp.dragged_by(egui::PointerButton::Secondary) && d != egui::Vec2::ZERO {
-                    let eye = cam.eye();
-                    let f = [cam.target[0] - eye[0], cam.target[1] - eye[1], cam.target[2] - eye[2]];
-                    let len = (f[0] * f[0] + f[2] * f[2]).sqrt().max(1e-6);
-                    let right = [f[2] / len, 0.0, -f[0] / len];
-                    let k = cam.dist * 0.002;
-                    cam.target[0] += right[0] * d.x * k;
-                    cam.target[2] += right[2] * d.x * k;
-                    cam.target[1] += d.y * k;
-                    self.dirty = true;
-                }
-                if resp.hovered() {
-                    let scroll = ui.input(|i| i.smooth_scroll_delta.y);
-                    if scroll != 0.0 {
-                        cam.dist *= (1.0 - scroll * 0.002).clamp(0.5, 1.5);
-                        self.dirty = true;
-                    }
-                }
-            }
-            if self.dirty {
-                ui.ctx().request_repaint();
+            let tip = "Write this model with its skeleton, skin, textures and every motion of the record that fits it to one FBX file under extracted/assets-output/fbx/";
+            if ui.add_enabled(self.loaded.is_some(), egui::Button::new("Export FBX")).on_hover_text(tip).clicked() {
+                self.export_fbx();
             }
         });
+        if let Some(note) = &self.export_note {
+            ui.label(RichText::new(note).small());
+        }
+        let avail = ui.available_size();
+        // on the graphics card the picture has the screen's pixels
+        let scale = if self.gpu.is_some() { ui.ctx().pixels_per_point() } else { 1.0 };
+        let size = ((avail.x * scale).round().max(16.0) as usize, (avail.y * scale).round().max(16.0) as usize);
+        if size != self.size {
+            self.size = size;
+            self.dirty = true;
+        }
+        if self.playing && self.frames > 0 {
+            let dt = ui.input(|i| i.stable_dt).min(0.1);
+            self.frame = (self.frame + dt * self.fps * self.speed) % self.frames as f32;
+            self.dirty = true;
+            ui.ctx().request_repaint();
+        }
+        if self.dirty {
+            self.redraw(ui.ctx());
+        }
+        let image = match (self.shown, &self.texture) {
+            (Some(id), _) if self.gpu.is_some() && self.loaded.is_some() => egui::Image::new(egui::load::SizedTexture::new(id, avail)),
+            (_, Some(tex)) if self.gpu.is_none() => egui::Image::new(tex),
+            _ => {
+                ui.centered_and_justified(|ui| ui.label("Choose a record and a model in the Outliner."));
+                return;
+            }
+        };
+        let resp = ui.add(image.fit_to_exact_size(avail).sense(egui::Sense::click_and_drag()));
+        if self.gpu.is_some()
+            && self.skeleton
+            && let (Some(cam), Some(info)) = (self.cam, &self.info)
+        {
+            // the skeleton over the card's picture, as the CPU draws it into its own
+            let (w, h) = self.size;
+            let sk = render::skeleton_lines(&cam, w, h, &self.joints, &info.parents, self.selected);
+            let at = |p: (f32, f32)| resp.rect.min + egui::vec2(p.0 / w as f32 * resp.rect.width(), p.1 / h as f32 * resp.rect.height());
+            let painter = ui.painter_at(resp.rect);
+            let (bone, sel) = (Color32::from_rgb(110, 215, 255), Color32::from_rgb(255, 51, 217));
+            for (a, b, s) in sk.lines {
+                painter.line_segment([at(a), at(b)], egui::Stroke::new(2.0, if s { sel } else { bone }));
+            }
+            for (p, s) in sk.dots {
+                painter.circle_filled(at(p), if s { 4.0 } else { 2.0 }, if s { sel } else { bone });
+            }
+        }
+        if let Some(pos) = resp.hover_pos() {
+            hovered = self.object_at(resp.rect, pos);
+        }
+        if resp.clicked()
+            && let Some(pos) = resp.interact_pointer_pos()
+        {
+            // a click picks the object under the pointer; the background clears the selection
+            let hit = self.object_at(resp.rect, pos);
+            self.select_object(hit);
+            if hit.is_some() {
+                self.tab = Tab::Objects;
+            }
+        }
+        if let Some(n) = hovered {
+            let painter = ui.painter_at(resp.rect);
+            let what = if self.opts.pick_drawn { "drawn by" } else { "moved by" };
+            painter.text(resp.rect.left_bottom() + egui::vec2(8.0, -8.0), egui::Align2::LEFT_BOTTOM, format!("{what} object #{n}"), egui::FontId::proportional(14.0), Color32::from_rgb(230, 230, 230));
+        }
+        if let Some(cam) = self.cam.as_mut() {
+            let d = resp.drag_delta();
+            if resp.dragged_by(egui::PointerButton::Primary) && d != egui::Vec2::ZERO {
+                cam.yaw -= d.x * 0.01;
+                cam.pitch = (cam.pitch + d.y * 0.01).clamp(-1.5, 1.5);
+                self.dirty = true;
+            }
+            if resp.dragged_by(egui::PointerButton::Secondary) && d != egui::Vec2::ZERO {
+                let eye = cam.eye();
+                let f = [cam.target[0] - eye[0], cam.target[1] - eye[1], cam.target[2] - eye[2]];
+                let len = (f[0] * f[0] + f[2] * f[2]).sqrt().max(1e-6);
+                let right = [f[2] / len, 0.0, -f[0] / len];
+                let k = cam.dist * 0.002;
+                cam.target[0] += right[0] * d.x * k;
+                cam.target[2] += right[2] * d.x * k;
+                cam.target[1] += d.y * k;
+                self.dirty = true;
+            }
+            if resp.hovered() {
+                let scroll = ui.input(|i| i.smooth_scroll_delta.y);
+                if scroll != 0.0 {
+                    cam.dist *= (1.0 - scroll * 0.002).clamp(0.5, 1.5);
+                    self.dirty = true;
+                }
+            }
+        }
+        if self.dirty {
+            ui.ctx().request_repaint();
+        }
     }
 
     /// The object tree and the inspector of the selected object. Returns a new selection.

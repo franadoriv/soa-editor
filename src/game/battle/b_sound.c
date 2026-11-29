@@ -1,7 +1,7 @@
 #include "game/battle/b_sound.h"
+#include "game/system/game_state.h"
 
 extern bSoundBattleContextView lbl_8030A10C;
-extern bSoundPartyRosterView lbl_8030B7F4;
 extern UnkTask *lbl_803475A8, *lbl_80309E24[], *lbl_80309700[];
 extern s32 memAllocFilled(void **, u32, u8);
 extern void sndStopHandle(void *);
@@ -186,7 +186,7 @@ s16 bSoundGetEventStvBankBase(void)
     s8 partyOffset = 0;
     s8 partySlot;
     for (partySlot = 0; partySlot < 4; partySlot++) {
-        switch (lbl_8030B7F4.partyIndices[partySlot]) {
+        switch (gameState.party[partySlot]) {
         case 4: partyOffset = 2; partySlot = 99; break;
         case 5: partyOffset = 4; partySlot = 99; break;
         }

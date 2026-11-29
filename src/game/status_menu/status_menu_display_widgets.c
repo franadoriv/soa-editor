@@ -1,5 +1,6 @@
 #include "game/status_menu/status_menu_display_widgets.h"
 #include "game/graphics/text_font.h"
+#include "game/system/game_state.h"
 
 typedef StatusMenuWidget Widget;
 typedef StatusMenuAnimation Animation;
@@ -14,7 +15,6 @@ typedef struct statusMenuExperienceLabels { const u8 *experience,*experienceRema
 extern StatusMenuContext lbl_80306F88;
 extern StatusMenuItemDetail lbl_803072E8[6];
 extern StatusMenuState lbl_80307638[22];
-extern statusMenuPlayerDataView lbl_8030B7F4;
 extern CharacterStats lbl_8030B4D4[];
 extern statusMenuEquipmentNameView lbl_802C6190[],lbl_802C6E10[];
 extern statusMenuOptionLabels lbl_802E9908[];
@@ -68,7 +68,7 @@ s32 statusMenuGetEquippedWeaponColor(s32 weaponId,u32 *elementColor)
     s32 partyIndex;
     *elementColor=0;
     for(partyIndex=0;partyIndex<lbl_80306F88.partyCount;partyIndex++) {
-        Character *character=&lbl_8030B7F4.entries[lbl_8030B7F4.fields.roster[partyIndex]];
+        Character *character=(Character *)&gameState.characters[gameState.party[partyIndex]];
         if(weaponId==character->weaponId) {
             switch(character->weaponElement) {
             case 0: *elementColor=0xFF20FF0A; break;
@@ -719,11 +719,16 @@ void statusMenuInitPartyStatGridSprites(Widget *widget,s32 row,s32 column,f32 op
     register Sprite *sprite;
 
     /* Replace the row-based reconstruction described above with the original
-     * incoming r29. Its checked save slot is 0x14 in the 0x20-byte frame. */
+     * incoming r29. Its checked save slot is 0x14 in the 0x20-byte frame.
+     * Other compilers have no r29: they take that reconstruction itself. */
+#ifdef __MWERKS__
     asm {
         stw r29, 0x14(r1)
         mr sprite, r29
     }
+#else
+    sprite=(Sprite *)(((u32)row*64U)^0x80000000U);
+#endif
     layout->unk0=lbl_8034B3CC*(f32)(s8)config->panelIndex+lbl_8034B3C8;
     layout->unk4=lbl_8034B3C0;
     layout->unk10=lbl_8034B3E8;
@@ -794,7 +799,9 @@ void statusMenuInitPartyStatGridSprites(Widget *widget,s32 row,s32 column,f32 op
     layout->unk30->x=lbl_8034B3C0;
     layout->unk30->y=lbl_8034B3C0;
     layout->unk44=spriteImageArchiveGetImage(lbl_803470F0,4);
+#ifdef __MWERKS__
     asm { lwz r29, 0x14(r1) }
+#endif
 }
 
 void statusMenuInitCharacterComparisonSprites(Widget *widget, f32 opacity) {
@@ -1164,7 +1171,7 @@ void equipPreviewStatChanges(CharacterPanelConfig *config) {
     Character *character;
 
     characterIndex = config->characterIndex;
-    character = &lbl_8030B7F4.entries[(s8)characterIndex];
+    character = (Character *)&gameState.characters[(s8)characterIndex];
     config->weaponId = (s32) character->weaponId;
     stats = &lbl_8030B4D4[(s8)characterIndex];
     config->armorId = (s32) character->armorId;
@@ -1288,7 +1295,7 @@ void statusMenuRefreshCharacterPanelConfig(CharacterPanelConfig *config, s32 cha
     config->displayMode = displayMode;
     config->panelIndex = panelIndex;
     config->detailGroup = detailGroup;
-    character = &lbl_8030B7F4.entries[(s8)characterIndex];
+    character = (Character *)&gameState.characters[(s8)characterIndex];
     config->characterIndex = characterIndex;
     stats = &lbl_8030B4D4[(s8)characterIndex];
     config->level = (u8) character->level;
@@ -1333,7 +1340,7 @@ void statusMenuRefreshCharacterPanelConfig(CharacterPanelConfig *config, s32 cha
     config->baseStat0 = (s32) stats->baseStat0;
     config->baseStat2 = (s32) stats->baseStat2;
     config->baseStat3 = (s32) stats->baseStat3;
-    config->rankRecord = playerGetRankRecord((s32) lbl_8030B7F4.fields.rankScore);
+    config->rankRecord = playerGetRankRecord((s32) gameState.rankScore);
     config->skillLevel0 = (s32) (s8) character->skillLevel0;
     config->skillLevel1 = (s32) (s8) character->skillLevel1;
     config->skillLevel2 = (s32) (s8) character->skillLevel2;

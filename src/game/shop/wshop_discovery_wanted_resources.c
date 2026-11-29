@@ -2,6 +2,7 @@
 #include "game/memory.h"
 #include "game/model/mld_loader.h"
 #include "game/system/mll_and_crew_flags.h"
+#include "game/system/game_state.h"
 
 typedef struct MenuSpriteArchive {
     void *images;
@@ -9,15 +10,10 @@ typedef struct MenuSpriteArchive {
     void *offsets, *cache, *allocation;
 } MenuSpriteArchive;
 
-typedef struct PlayerView {
-    u8 unk0[0x34C];
-    u32 money;
-} PlayerView;
 
 extern const char lbl_802C39A0[];
 extern wshopDiscoveryRecord lbl_802ED258[];
 extern u32 lbl_80310B3C[];
-extern PlayerView lbl_8030B7F4;
 extern MenuSpriteArchive *lbl_803471A8;
 extern mldContainer *lbl_803471B4;
 extern u16 lbl_803473BC;
@@ -237,7 +233,7 @@ void wshopUpdateDiscoveryInfoEntry(wshopDiscoveryEntry *entry, u8 ignoreAvailabi
         test_flag((u32)(s32)entry->discoveryIndex + 0xC62U)) {
         entry->disabled = 1;
     } else {
-        entry->disabled = lbl_8030B7F4.money < cost;
+        entry->disabled = ((u32)gameState.money) < cost;
     }
 }
 

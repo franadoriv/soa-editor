@@ -2,6 +2,7 @@
 #define GAME_BATTLE_B_COMMAND_SELECTION_H
 
 #include "types.h"
+#include "game/system/game_state.h"
 
 /* [V] Complete800715F0 accesses establish widths and32/16-byte strides.
  * [I] Historical declarations and uninterpreted padding remain unknown. */
@@ -37,7 +38,6 @@ typedef struct bCommandSelectionPartyView {
 extern bCommandSelectionPlanView lbl_80309174[12];
 extern bCommandSelectionActionStateView lbl_80309730[12];
 extern bCommandSelectionActorStatsView *lbl_80309DE4[12];
-extern bCommandSelectionPartyView lbl_8030B7F4;
 extern s32 lbl_80347330;
 extern s32 lbl_8034732C;
 extern s32 lbl_80347338;

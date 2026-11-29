@@ -18,7 +18,6 @@ typedef struct bSoundSampleLoadWork {
     char bankNames[2][16]; s16 bankIndex; u8 unk8E[0xE]; void *sampleBuffer; u8 unkA0[12];
 } bSoundSampleLoadWork;
 typedef struct bSoundActorSetupView { s16 actorKind, modelId; } bSoundActorSetupView;
-typedef struct bSoundPartyRosterView { u8 unk0[0x328]; s8 partyIndices[4]; } bSoundPartyRosterView;
 typedef struct bSoundSpecialActionStreamMap { s16 streamIds[29]; } bSoundSpecialActionStreamMap;
 typedef struct bSoundSequenceOverrides { u8 unk0[0x24]; s16 mode0SequenceIndex, mode4SequenceIndex, mode1SequenceIndex; } bSoundSequenceOverrides;
 typedef struct bSoundSequenceOverrideEntry { u8 unk0[12]; bSoundSequenceOverrides *overrides; } bSoundSequenceOverrideEntry;

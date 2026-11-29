@@ -21,17 +21,17 @@ typedef struct bActorStatusView {
     u8 unk0[0x1C];
     u32 statusFlags;
 } bActorStatusView;
-typedef struct Unk_80014784_Record2 {
+typedef struct bPresentationRecord2 {
     u8 unk0[8];
     u8 unk8;
     u8 unk9[7];
-} Unk_80014784_Record2;
+} bPresentationRecord2;
 typedef struct bMotionMapEntry { s32 sourceId, motionSubtype; } bMotionMapEntry;
 
 extern bCameraStateView lbl_80309EC8;
 extern bControlFlagsView lbl_8030A10C;
 extern bActorStatusView *lbl_80309DE4[];
-extern Unk_80014784_Record2 lbl_80309730[];
+extern bPresentationRecord2 lbl_80309730[];
 extern UnkTask *lbl_80309E24[];
 extern UnkTask *lbl_803475A8;
 extern u32 lbl_80347394, lbl_803472F4;

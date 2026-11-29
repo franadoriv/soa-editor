@@ -51,6 +51,11 @@ HOST_DOL_NAMES = {"__OSArenaLo", "__OSArenaHi"}
 SHIM = ["-include", "port/include/port_shim.h"]
 SDK_INCLUDES = ["-I", "port/include/sdk", "-I", "extern/include", "-I", "extern/sdk/include",
                 "-I", "extern/sdk/libc", "-I", f"build/{VERSION}/include"]
+LUA_CORE = [
+    "lapi", "lctype", "ldebug", "ldo", "ldump", "lfunc", "lgc",
+    "lmem", "lobject", "lopcodes", "lstate", "lstring", "ltable",
+    "ltm", "lundump", "lvm", "lzio", "lauxlib",
+]
 
 # name -> (sources, clang options); every group but "host" goes through becc.
 GROUPS = {
@@ -90,12 +95,45 @@ GROUPS = {
     # Linux: 64-bit file offsets and inode numbers, since a 32-bit stat fails on the Windows drive under
     # WSL. Windows: the C library's names without its deprecation warnings. Frame pointers are kept, as
     # the game's code keeps them, so that a backtrace (a fault, SOAL_TRACE=caller) reaches the callers.
-    "host": (["port/host/*.c"], ["-std=gnu99", "-Wall", "-O2", "-fno-omit-frame-pointer", "-I", "port/include",
+    "host": (["port/host/*.c", "tools/lua/no_parser.c",
+              *(f"extern/lua/src/{name}.c" for name in LUA_CORE)],
+             ["-std=gnu99", "-Wall", "-O2", "-fno-omit-frame-pointer", "-I", "port/include",
+              "-I", "extern/lua/src", "-DLUA_ANSI",
                                  *(["-D_CRT_SECURE_NO_WARNINGS"] if WINDOWS else ["-g", "-D_FILE_OFFSET_BITS=64"])]),
 }
-# Declarations the original compiler accepted and clang does not: the port compiles a corrected copy
-# of the source (build/port/filtered); the file itself stays as the matching build needs it.
+# Port-only source substitutions. The port compiles a filtered copy under build/port*/filtered;
+# the original file stays as the matching build needs it.
 PATCHES = {
+    # Bind an optional bytecode chunk to each successfully loaded field SCT.
+    "src/game/script/rdt_scriptact.c": [
+        ("s32 scptLoad(const char *fileName)\n{",
+         "extern void port_lua_scene_load(const char *);\n"
+         "extern void port_lua_scene_unload(void);\n"
+         "extern void port_script_trace_load(const char *);\n"
+         "s32 scptLoad(const char *fileName)\n{"),
+        ("    sndTrimSceneAudio();\n    SCPT_FREE(lbl_8030CEA0.bytecode);",
+         "    port_lua_scene_unload();\n    sndTrimSceneAudio();\n    SCPT_FREE(lbl_8030CEA0.bytecode);"),
+        ("        return 1;\n    }\n    return 0;\n}\n\n/* NON_MATCHING: scptUnload",
+         "        port_lua_scene_load(fileName);\n        port_script_trace_load(fileName);\n        return 1;\n    }\n"
+         "    return 0;\n}\n\n/* NON_MATCHING: scptUnload"),
+        ("    s32 byteIndex;\n    effScreenReleaseAndReset();",
+         "    s32 byteIndex;\n    port_lua_scene_unload();\n    effScreenReleaseAndReset();"),
+    ],
+    # Run the optional Lua scheduler on the same game updates as the SCT interpreter, and report every
+    # instruction dispatched to the optional trace for the editor (port/host/script_trace.c).
+    "src/game/script/scpt_runtime.c": [
+        ("s32 scptDispatchCommand(u32 **pc, s32 singleCommand)\n{\n"
+         "    scptRuntimeCommandRecord record;\n    s16 result;\n",
+         "extern void port_script_trace(const void *, const void *, int);\n"
+         "s32 scptDispatchCommand(u32 **pc, s32 singleCommand)\n{\n"
+         "    scptRuntimeCommandRecord record;\n    s16 result;\n"
+         "    port_script_trace(*pc, (const void *)lbl_8030CEA0.bytecode, pc == &lbl_8030CEA0.cursor);\n"),
+        ("void scptUpdate(void)\n{", "extern void port_lua_script_tick(void);\nvoid scptUpdate(void)\n{"),
+        ("if (lbl_803473E4 == 1 || lbl_803473B4 == 1 || lbl_803475D8 == 1) return;\n"
+         "    scptUpdateLoopingCameraPath();",
+         "if (lbl_803473E4 == 1 || lbl_803473B4 == 1 || lbl_803475D8 == 1) return;\n"
+         "    port_lua_script_tick();\n    scptUpdateLoopingCameraPath();"),
+    ],
     # The header declares `bool salInitDsp(u32)` and a non-static salStartDsp.
     "extern/musyx/src/musyx/runtime/hw_dolphin.c": [
         ("u32 salInitDsp() {", "bool salInitDsp(u32 unused) {"),
@@ -350,11 +388,12 @@ def collect_signatures(jobs):
 
 
 def remove_orphans(jobs):
-    """Outputs of sources that no longer exist would still be linked."""
+    """Outputs of sources that no longer exist would still be linked, and their logs still counted."""
     wanted = {(group, source.stem) for group, source, _, _ in jobs} | {("host", "stubs")}
-    for path in OBJ.glob("*/*"):
-        if (path.parent.name, path.name.split(".")[0]) not in wanted:
-            path.unlink()
+    for folder in (OBJ, LOG):
+        for path in folder.glob("*/*"):
+            if (path.parent.name, path.name.split(".")[0]) not in wanted:
+                path.unlink()
 
 
 def nm(objects, flag):

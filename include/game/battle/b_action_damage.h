@@ -22,7 +22,6 @@ typedef struct bActionDamageItemView {
     u8 unk0[0x1C]; s16 power; s8 element, usesMagicDefense; u8 unk20[4];
 } bActionDamageItemView;
 typedef struct bActionDamageRankView { u8 unk0[0x1C]; s16 actionAttackBonus; u8 unk1E[4]; } bActionDamageRankView;
-typedef struct bActionDamagePartyView { u8 unk0[0x328]; s8 partyMembers[12]; } bActionDamagePartyView;
 typedef bStatModifierWorkView bActionDamageWorkView;
 typedef bSpiritEffectSelectionView bActionDamageSelectionView;
 typedef bSpiritEffectStateView bActionDamageStateView;

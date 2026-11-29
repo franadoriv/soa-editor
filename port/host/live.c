@@ -133,6 +133,14 @@ void port_live_frame(const uint8_t *rgb)
     int i;
 
     if (!port_live_open()) return;
+    if (port_fast) { /* the boot before SOAL_SCENE's scene: no picture, no waiting */
+        while (PeekMessageA(&message, NULL, 0, 0, PM_REMOVE)) {
+            TranslateMessage(&message);
+            DispatchMessageA(&message);
+        }
+        QueryPerformanceCounter(&due);
+        return;
+    }
     if (!with_gl) { /* the software rasterizer's frame; the graphics card shows its own (gfx_gl.c) */
         for (i = 0; i < WIDTH * HEIGHT; i++) { /* the system's bitmaps are blue, green, red */
             pixels[4 * i] = rgb[3 * i + 2], pixels[4 * i + 1] = rgb[3 * i + 1], pixels[4 * i + 2] = rgb[3 * i];
@@ -184,7 +192,7 @@ void port_live_sound(const int16_t *frames, unsigned count)
 {
     unsigned i;
 
-    if (!port_live_open() || !wave) return;
+    if (!port_live_open() || !wave || port_fast) return;
     for (i = 0; i < count; i++) {
         if (filling < 0) {
             int k;

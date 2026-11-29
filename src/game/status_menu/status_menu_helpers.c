@@ -1,7 +1,7 @@
 #include "game/status_menu/status_menu_helpers.h"
+#include "game/system/game_state.h"
 
 extern statusMenuHelperContextView lbl_80306F88;
-extern statusMenuRankAndCompanionView lbl_8030B7F4;
 extern statusMenuRumbleProbeView lbl_80307628;
 extern statusMenuJournalAndOptionsView lbl_80307638;
 extern statusMenuProgressFlagsView lbl_80310B3C;
@@ -51,10 +51,10 @@ static inline s32 test_flag(u32 bit)
 
 /* [V] Diagnostic-only and constant-return bodies below are complete reference behavior. */
 s32 statusMenuGetVmExplorationResult(void) { debugPrintf(statusMenuVmExplorationUnavailableMessage); return 0; }
-u16 fn_80193F58(void) { return ((Unk_80193F28_Work *)lbl_80306F88.vmResultsWidget->unk24)->unkBC->unk4->unk18; }
+u16 fn_80193F58(void) { return ((statusMenuHelperWork *)lbl_80306F88.vmResultsWidget->unk24)->unkBC->unk4->unk18; }
 s32 fn_80193F78(void) { return 1; }
-const u8 *statusMenuGetPlayerRankLabel(void) { return playerGetRankRecord(lbl_8030B7F4.rankScore); }
-char *statusMenuGetCompanionName(void) { return lbl_8030B7F4.companionName; }
+const u8 *statusMenuGetPlayerRankLabel(void) { return playerGetRankRecord(gameState.rankScore); }
+char *statusMenuGetCompanionName(void) { return gameState.companionName; }
 void inventoryToggleAndSortGroup(s32 group,s32 toggleOrder)
 {
     if (toggleOrder!=0) statusMenuShipEquipmentSortState.sortOrder=!statusMenuShipEquipmentSortState.sortOrder;

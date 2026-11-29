@@ -29,10 +29,6 @@ typedef struct bEnemyTargetCommandView {
     u8 unk5[0x1B];
 } bEnemyTargetCommandView;
 
-typedef struct bEnemyTargetPartyRosterView {
-    u8 unk0[0x328];
-    s8 partyMemberIds[4];
-} bEnemyTargetPartyRosterView;
 
 void bEnemyActorGuard(UnkTask *);
 void bEnemyActorRunEscape(UnkTask *);

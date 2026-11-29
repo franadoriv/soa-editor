@@ -76,7 +76,7 @@ f32 easingGetRatio(s32 easingMode, f32 elapsed, f32 duration)
 /* [V] The reference expands this four-step double refinement six times.
  * Zero, unordered and negative inputs follow the MSL special-value branches;
  * the single-precision rounding occurs only after the final multiplication. */
-#define UNK_80212A78_SQRT(result, input) do { \
+#define MOTION_MATH_SQRT(result, input) do { \
     f64 root = vecMathZeroF64; \
     f64 magnitude = (input); \
     if (magnitude > root) { \
@@ -117,7 +117,7 @@ void curveAlignControlPoints(vecMathVector3 *incomingControl, const vecMathVecto
     zSquared = incomingOffset.z;
     zSquared = zSquared * zSquared;
     lengthSquared = zSquared + (xSquared + ySquared);
-    UNK_80212A78_SQRT(vectorLength, lengthSquared);
+    MOTION_MATH_SQRT(vectorLength, lengthSquared);
     if (vecMathZeroF32 != vectorLength) {
         incomingX = incomingOffset.x / vectorLength;
         incomingY = incomingOffset.y / vectorLength;
@@ -132,7 +132,7 @@ void curveAlignControlPoints(vecMathVector3 *incomingControl, const vecMathVecto
     zSquared = outgoingOffset.z;
     zSquared = zSquared * zSquared;
     lengthSquared = zSquared + (xSquared + ySquared);
-    UNK_80212A78_SQRT(vectorLength, lengthSquared);
+    MOTION_MATH_SQRT(vectorLength, lengthSquared);
     if (vecMathZeroF32 != vectorLength) {
         outgoingX = outgoingOffset.x / vectorLength;
         outgoingY = outgoingOffset.y / vectorLength;
@@ -146,7 +146,7 @@ void curveAlignControlPoints(vecMathVector3 *incomingControl, const vecMathVecto
     lengthSquared = meanY * meanY;
     lengthSquared = __fmadds(meanX, meanX, lengthSquared);
     lengthSquared = __fmadds(meanZ, meanZ, lengthSquared);
-    UNK_80212A78_SQRT(vectorLength, lengthSquared);
+    MOTION_MATH_SQRT(vectorLength, lengthSquared);
     if (vecMathZeroF32 != vectorLength) {
         f32 originalLength;
         xSquared = incomingOffset.x;
@@ -155,7 +155,7 @@ void curveAlignControlPoints(vecMathVector3 *incomingControl, const vecMathVecto
         ySquared = ySquared * ySquared;
         zSquared = incomingOffset.z;
         zSquared = zSquared * zSquared;
-        UNK_80212A78_SQRT(originalLength, zSquared + (xSquared + ySquared));
+        MOTION_MATH_SQRT(originalLength, zSquared + (xSquared + ySquared));
         lengthScale = originalLength / vectorLength;
         incomingOffset.x = meanX * lengthScale;
         incomingOffset.y = meanY * lengthScale;
@@ -163,7 +163,7 @@ void curveAlignControlPoints(vecMathVector3 *incomingControl, const vecMathVecto
     } else {
         incomingOffset.z = incomingOffset.y = incomingOffset.x = vecMathZeroF32;
     }
-    UNK_80212A78_SQRT(vectorLength, lengthSquared);
+    MOTION_MATH_SQRT(vectorLength, lengthSquared);
     if (vecMathZeroF32 != vectorLength) {
         f32 originalLength;
         xSquared = outgoingOffset.x;
@@ -172,7 +172,7 @@ void curveAlignControlPoints(vecMathVector3 *incomingControl, const vecMathVecto
         ySquared = ySquared * ySquared;
         zSquared = outgoingOffset.z;
         zSquared = zSquared * zSquared;
-        UNK_80212A78_SQRT(originalLength, zSquared + (xSquared + ySquared));
+        MOTION_MATH_SQRT(originalLength, zSquared + (xSquared + ySquared));
         lengthScale = originalLength / vectorLength;
         outgoingOffset.x = meanX * lengthScale;
         outgoingOffset.y = meanY * lengthScale;

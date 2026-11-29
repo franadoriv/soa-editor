@@ -11,12 +11,6 @@ typedef struct statusMenuActionCharacterView {
     u8 unk1C[0x40];
 } statusMenuActionCharacterView;
 
-typedef union statusMenuActionPlayerView {
-    statusMenuActionCharacterView people[8];
-    struct {
-        u8 unk0[0xC8]; s16 companionWeaponId; u8 unkCA[0x25E]; s8 party[8];
-    } fields;
-} statusMenuActionPlayerView;
 
 typedef struct statusMenuActionStatsView {
     u8 unk0[0x48]; s16 primaryStat0, primaryStat1, primaryStat2, primaryStat3, primaryStat4;

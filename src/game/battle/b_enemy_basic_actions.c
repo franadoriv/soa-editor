@@ -1,10 +1,10 @@
 #include "game/battle/b_enemy_basic_actions.h"
+#include "game/system/game_state.h"
 
 extern bEnemyBasicActionActorView *lbl_80309DE4[];
 extern UnkTask *lbl_80309700[];
 extern bEnemyEscapeResultView lbl_80309730[];
 extern bEnemyTargetCommandView lbl_80309174[];
-extern bEnemyTargetPartyRosterView lbl_8030B7F4;
 extern s16 lbl_80309DCC[];
 extern s32 lbl_80302C98[4];
 extern const char lbl_802B0C80[];
@@ -150,7 +150,7 @@ s32 bAiSelectAikaTarget(s32 actorSlot)
     s32 randomCandidateIndex;
 
     for (partySlot = 0; partySlot < 4; partySlot++) {
-        if (lbl_8030B7F4.partyMemberIds[partySlot] == 1) {
+        if (gameState.party[partySlot] == 1) {
             if (battleIsSlotActive((s8)partySlot) != 0) {
                 return partySlot;
             }

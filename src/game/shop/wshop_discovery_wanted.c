@@ -1,4 +1,5 @@
 #include "game/shop/wshop_discovery_wanted.h"
+#include "game/system/game_state.h"
 
 #pragma dont_inline off
 
@@ -16,7 +17,6 @@ const char wshopWantedPosterPathFormat[]="/field/wanted%02d";
 mldContainer *wshopWantedPosterTexture;
 s16 wshopWantedDetailsOffsetX,wshopWantedPosterOffsetX;
 
-extern WshopBuyPlayerView lbl_8030B7F4;
 extern wshopWantedProgressView lbl_80310A1C;
 extern u32 lbl_80310B3C[854];
 extern u16 lbl_803473BC;
@@ -55,7 +55,6 @@ extern void drawTextureRect(s32,s32,s32,s32,mldFileTextureList *,s32,f32,f32);
 
 #define W ((Work *)task->unk24)
 #define INVENTORY (((wshopDiscoveryMenuTaskView *)task)->fields.discoveryList)
-#define PLAYER lbl_8030B7F4
 #define CHILD(index) (W->children[index])
 #define ANIM(index) (CHILD(index)->primaryAnimation)
 #define BUTTONS (lbl_80311A60[0]->unk8)
@@ -177,7 +176,7 @@ exit_requested:
         if(BUTTONS&0x100) {
             if(INVENTORY->entryCount==0) goto exit_requested;
             entry=CURRENT(grid); W->pendingMoney=wshopGetDiscoveryTransactionAmount((u16)entry->discoveryIndex,1);
-            W->resultingMoney=PLAYER.currency+W->pendingMoney;
+            W->resultingMoney=((u32)gameState.money)+W->pendingMoney;
             /* The preview limit differs from the payout helper. */
             if(W->resultingMoney>=99999999U) W->resultingMoney=999999999U;
             W->selectedItemOrEntryId=entry->discoveryIndex; wshopSetMoneyTransferStep(task); VISIBLE(2,0);
@@ -272,7 +271,7 @@ exit_requested:
             if(entry->disabled!=0) { wshopReplaceSound(3); break; }
             W->pendingMoney=wshopGetDiscoveryTransactionAmount((u16)entry->discoveryIndex,0);
             if(W->pendingMoney==0) { wshopReplaceSound(3); break; }
-            W->resultingMoney=PLAYER.currency-W->pendingMoney;
+            W->resultingMoney=((u32)gameState.money)-W->pendingMoney;
             W->selectedItemOrEntryId=entry->discoveryIndex; wshopSetMoneyTransferStep(task); VISIBLE(2,0);
             SLIDE(2,-8.0f,4,1); W->submenuState=3; wshopReplaceSound(2);
             CHILD(8)->cursor->state=0; break;
@@ -300,11 +299,11 @@ exit_requested:
         break;
     case 6:
         if(BUTTONS&0x100) {
-            PLAYER.currency-=W->pendingMoney; W->pendingMoney=0;
+            gameState.money-=W->pendingMoney; W->pendingMoney=0;
         } else if(W->pendingMoney<=W->moneyTransferStep) {
-            PLAYER.currency-=W->pendingMoney; W->pendingMoney=0;
+            gameState.money-=W->pendingMoney; W->pendingMoney=0;
         } else {
-            W->pendingMoney-=W->moneyTransferStep; PLAYER.currency-=W->moneyTransferStep;
+            W->pendingMoney-=W->moneyTransferStep; gameState.money-=W->moneyTransferStep;
         }
         if(W->pendingMoney!=0) break;
         W->submenuState=7; wshopReplaceSound(24);

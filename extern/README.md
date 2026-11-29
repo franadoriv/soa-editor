@@ -4,10 +4,14 @@ Skies of Arcadia Legends links Nintendo's Dolphin SDK (Sep 5 2002 build, `0x2301
 runtime and MSL C library, MetroTRK, and Factor 5's MusyX 2.0.0 sound system. Other projects have
 already decompiled and matched that code, so it is reused here instead of being decompiled again.
 
-Everything here was imported on 2026-11-06 from
+The SDK, runtime, MusyX and Ninja trees were imported on 2026-11-06 from
 [vetusmagnus/Skies-of-Arcadia-Legends_Decomp](https://github.com/vetusmagnus/Skies-of-Arcadia-Legends_Decomp)
 (CC0-1.0, commit `8604dec`), which adapted it to this DOL. `tools/import_libs.py` repeats the import.
 What was checked here, and what was changed, is in [docs/sdk.md](../docs/sdk.md).
+
+`lua/` is separate: unmodified Lua 5.2.4 source from Lua.org under the MIT license. Its
+[README](lua/README.md) records the archive hash and license notice. It is for authored scripts and is not
+linked into the retail matching build.
 
 ## Sources and licenses
 

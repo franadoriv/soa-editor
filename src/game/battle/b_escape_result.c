@@ -77,7 +77,7 @@ void bFinalizePartyEscape(void)
     }
     lbl_803082F8.progressionTablesAddress = lbl_803474D8;
 
-    records = (bResultCharacterRecordView *)&lbl_8030B7F4;
+    records = (bResultCharacterRecordView *)&gameState;
     gameFlags = &lbl_80310B3C;
     properties = lbl_8030B4D4;
     for (partySlot = 0; partySlot <= 3; partySlot++) {
@@ -88,7 +88,7 @@ void bFinalizePartyEscape(void)
         if (lbl_80347370 == 0 && !(gameFlags->unkC8 & 0x200)) {
             battleStorePartySlotStats(partySlot);
         }
-        characterId = lbl_8030B7F4.partyMembers[partySlot];
+        characterId = gameState.party[partySlot];
         if (characterId == -1) {
             break;
         }
@@ -121,16 +121,16 @@ void bFinalizePartyEscape(void)
         out->learnedAbilityBits[4] = 0;
     }
 
-    memCopy(lbl_8030B7F4.consumableItems, lbl_80347390->consumableItems, 0x140);
-    lbl_8030B7F4.defeatedEnemyCount = lbl_80347390->defeatedEnemyCount;
-    lbl_8030B7F4.escapeCount++;
-    if (lbl_8030B7F4.escapeCount > 30000) {
-        lbl_8030B7F4.escapeCount = 30000;
+    memCopy(gameState.inventory.groups.items, lbl_80347390->consumableItems, 0x140);
+    gameState.defeatedEnemyCount = lbl_80347390->defeatedEnemyCount;
+    gameState.escapeCount++;
+    if (gameState.escapeCount > 30000) {
+        gameState.escapeCount = 30000;
     }
-    if (lbl_8030B7F4.escapeCount % 3 == 0) {
-        lbl_8030B7F4.rankScore--;
-        if (lbl_8030B7F4.rankScore < 0) {
-            lbl_8030B7F4.rankScore = 0;
+    if (gameState.escapeCount % 3 == 0) {
+        gameState.rankScore--;
+        if (gameState.rankScore < 0) {
+            gameState.rankScore = 0;
         }
         playerCalcRank();
     }

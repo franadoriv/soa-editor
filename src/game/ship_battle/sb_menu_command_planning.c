@@ -4,6 +4,7 @@
 #include "game/ship_battle/sb_command_grid.h"
 #include "game/ship_battle/sb_command_list.h"
 #include "game/ship_battle/sb_command_ring.h"
+#include "game/system/game_state.h"
 
 /* [V] These two pointer slots each occupy eight bytes in the reference.
  * Only the first word is accessed by this unit. */
@@ -27,7 +28,6 @@ extern MenuItemDefinition lbl_802D8A2C[], lbl_802C7C34[];
 extern MenuItemDefinition lbl_802D7E4C[];
 extern MenuActorDefinition lbl_802D6934[];
 extern const char *lbl_802F8698[][4];
-extern MenuSave lbl_8030B7F4;
 extern MenuSaveParameters lbl_8030B4D4;
 extern MenuAbilityDefinition lbl_802C4BF0[];
 extern MenuFeatureDefinition lbl_802D8E64[];

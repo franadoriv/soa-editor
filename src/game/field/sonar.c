@@ -166,7 +166,7 @@ busy_done:
 __declspec(section ".sdata2") const char sonarScanEventName[]="Effect";
 __declspec(section ".sdata2") const char sonarCraneEventName[]="Crane";
 #pragma dont_inline off
-static inline s16 unk_800EBD20_Bit(s32 bit)
+static inline s16 sonarInlineBit(s32 bit)
 {
     return (lbl_80310B3C[(u32)bit/32]&(1U<<(bit&31)))!=0;
 }
@@ -179,7 +179,7 @@ void sonarInit(void)
         memset(&S,0,sizeof(S));
         for (gridX=0;gridX<8;gridX++) for (gridY=0;gridY<9;gridY++) {
             s16 bit=sonarCellSaveFlagBits[gridX][gridY];
-            if (bit!=-1) { s16 searched=unk_800EBD20_Bit(bit); if (searched) S.cellFlags[gridX][gridY]|=1; }
+            if (bit!=-1) { s16 searched=sonarInlineBit(bit); if (searched) S.cellFlags[gridX][gridY]|=1; }
         }
         flags=lbl_80310B3C[51]; S.scanCharges=lbl_80310A1C.scanCharges;
         if (((flags>>25)&1)==0) sonarTargets[0].found=0;
@@ -195,7 +195,7 @@ void sonarInit(void)
     memset(W->cellTransitions,0,sizeof(W->cellTransitions)); S.active=1;
 }
 
-static inline s16 unk_800EC040_Cell(s16 cellX,s16 cellY)
+static inline s16 sonarInlineCell(s16 cellX,s16 cellY)
 {
     return sonarCellAvailability[cellX][cellY]!=0x80;
 }
@@ -212,7 +212,7 @@ s16 sonarSearchCursorCell(void)
         }
     }
     cellX=S.cursorX; cellY=S.cursorY;
-    if (unk_800EC040_Cell(cellX,cellY)==0) result=-2;
+    if (sonarInlineCell(cellX,cellY)==0) result=-2;
     else if (S.cellFlags[cellX][cellY]==0) sonarAnimateCellFlags(cellX,cellY,1,1);
     else if (!(S.cellFlags[cellX][cellY]&1)) sonarAnimateCellFlags(cellX,cellY,2,1);
     bit=sonarCellSaveFlagBits[S.cursorX][S.cursorY];
@@ -257,7 +257,7 @@ s16 sonarUpdateCursorFromPlayer(sonarPlayerView *player)
 }
 
 #pragma dont_inline off
-static inline s16 unk_800EC488_Cell(sonarSprite *sprite,s8 flags)
+static inline s16 sonarInlineSpriteCell(sonarSprite *sprite,s8 flags)
 {
     if (flags!=0) { CELL_RECT(sprite,flags); return 1; }
     return 0;

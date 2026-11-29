@@ -47,7 +47,7 @@ typedef struct MenuSpriteGroup {
     MenuSpriteUV *uv; MenuSpritePart *parts; u32 count;
     u8 unkC[8]; f32 x, y;
 } MenuSpriteGroup;
-typedef struct Unk_801C3050_Bank Unk_801C3050_Bank;
+typedef struct menuSpriteBank menuSpriteBank;
 typedef struct MenuSpriteDraw {
     MenuSpriteGroup *group;
     f32 depth, brightness, alpha;

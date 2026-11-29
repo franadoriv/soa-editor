@@ -1,6 +1,7 @@
 #include "game/battle/b_item_equipment_menu.h"
 #include "game/memory.h"
 #include "game/system/pad_button_repeat.h"
+#include "game/system/game_state.h"
 
 extern bItemMenuActorView *lbl_80309DE4[];
 extern bItemMenuActionView lbl_80309174[];
@@ -112,7 +113,6 @@ void bWeaponElementMenuTask(UnkTask *task)
     }
 }
 
-extern bItemMenuInventoryView lbl_8030B7F4;
 extern bItemMenuBattleItemsView *lbl_80347390;
 extern bItemMenuWeaponDefinitionView lbl_802C5790[];
 extern bItemMenuEquipmentDefinitionView lbl_802C6190[], lbl_802C6E10[];
@@ -146,14 +146,14 @@ void bBuildItemEquipmentMenuPage(bItemMenuState *menu)
 
     menu->categoryOrElementMask = 2;
     for (stockIndex = 0; stockIndex < 80; stockIndex++) {
-        itemId = lbl_8030B7F4.armorStock[stockIndex].itemId;
+        itemId = gameState.inventory.groups.armor[stockIndex].item;
         if (itemId != -1 && equipCanSlotEquipItem(actorSlot, itemId) != 0) {
             menu->categoryOrElementMask |= 4;
             break;
         }
     }
     for (stockIndex = 0; stockIndex < 80; stockIndex++) {
-        itemId = lbl_8030B7F4.accessoryStock[stockIndex].itemId;
+        itemId = gameState.inventory.groups.accessories[stockIndex].item;
         if (itemId != -1 && equipCanSlotEquipItem(actorSlot, itemId) != 0) {
             menu->categoryOrElementMask |= 8;
             break;
@@ -177,7 +177,7 @@ void bBuildItemEquipmentMenuPage(bItemMenuState *menu)
 
     switch (categoryIndex) {
     case 10:
-        inventoryEntries = lbl_8030B7F4.weaponStock;
+        inventoryEntries = (bItemMenuStockEntry *)(gameState.inventory.entries);
         totalEligibleEntries = 0;
         for (stockIndex = 0; stockIndex < 80; stockIndex++) {
             itemId = inventoryEntries[stockIndex].itemId;
@@ -205,7 +205,7 @@ void bBuildItemEquipmentMenuPage(bItemMenuState *menu)
         }
         break;
     case 11:
-        inventoryEntries = lbl_8030B7F4.armorStock;
+        inventoryEntries = (bItemMenuStockEntry *)(gameState.inventory.groups.armor);
         totalEligibleEntries = 0;
         for (stockIndex = 0; stockIndex < 80; stockIndex++) {
             itemId = inventoryEntries[stockIndex].itemId;
@@ -248,7 +248,7 @@ void bBuildItemEquipmentMenuPage(bItemMenuState *menu)
         }
         break;
     case 12:
-        inventoryEntries = lbl_8030B7F4.accessoryStock;
+        inventoryEntries = (bItemMenuStockEntry *)(gameState.inventory.groups.accessories);
         totalEligibleEntries = 0;
         for (stockIndex = 0; stockIndex < 80; stockIndex++) {
             itemId = inventoryEntries[stockIndex].itemId;

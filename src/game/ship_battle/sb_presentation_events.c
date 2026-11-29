@@ -42,7 +42,7 @@ extern void sbSetTargetHitPoint(s32, s32);
 extern void njTranslate(void *, f32, f32, f32);
 extern void *memcpy(void *, const void *, u32), *memset(void *, s32, u32);
 
-Unk_8014EF34_Scratch *lbl_80346FA0;
+sbPresentationScratch *lbl_80346FA0;
 Camera *sbCameraBlend;
 sbCameraPhaseSelector *sbCameraSelector;
 
@@ -494,7 +494,7 @@ void sbAllocateCameraSystem(void)
     s16 *table;
     sbCameraPhaseSelector *selector;
     Camera *camera;
-    Unk_8014EF34_Scratch *scratch;
+    sbPresentationScratch *scratch;
     s32 i;
     memset(entries, 0, 0x10A00);
     lbl_80346FB4 = entries;

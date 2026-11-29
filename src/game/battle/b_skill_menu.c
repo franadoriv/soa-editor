@@ -1,12 +1,12 @@
 #include "game/battle/b_skill_menu.h"
 #include "game/memory.h"
+#include "game/system/game_state.h"
 
 extern bSkillMenuAbilityView lbl_802C4BF0[];
 extern void *lbl_802F6918[];
 extern bSkillMenuActionView lbl_80309174[];
 extern battleActorStats *lbl_80309DE4[];
 extern bSkillMenuInputView padButtonRepeatStates[];
-extern battlePlayerStateView lbl_8030B7F4;
 extern s8 lbl_80346C0C;
 extern s32 lbl_80346C10;
 extern UnkTask *lbl_80347300, *lbl_80347304, *lbl_80347308;
@@ -22,7 +22,7 @@ void bSelectPartyTargetTask(UnkTask *);
 void bSelectEnemyTargetTask(UnkTask *);
 void bReserveMenuActionCost(s32, s8, s32);
 void bRequestCloseCommandMenuTask(UnkTask *);
-s32 characterHasLearnedSkill(battleCharacterRecord *, s8);
+s32 characterHasLearnedSkill(CharacterRecord *, s8);
 void sndPlaySequence(s32, s32, s32);
 void qsort(void *, u32, u32, s32 (*)(const void *, const void *));
 
@@ -128,7 +128,7 @@ void bSelectMenuAction(UnkTask *task, s32 actorSlot, s16 actionId, s32 actionKin
 }
 
 /* NON_MATCHING: bBuildLearnedSkillMenu - pass 1: typed traversal register allocation differs after two attempts; signed loads and retained fields reviewed. */
-void bBuildLearnedSkillMenu(s32 characterId, battleCharacterRecord *character, bSkillMenuState *menu)
+void bBuildLearnedSkillMenu(s32 characterId, CharacterRecord *character, bSkillMenuState *menu)
 {
     /* [V] Incoming r3 is unused; character and menu arrive in r4 and r5. */
     s16 availableSpirit;
@@ -187,8 +187,8 @@ void bLearnedSkillMenuTask(UnkTask *task)
         task->unk19[0] = 1;
         menu = fn_801E1C7C(sizeof(bSkillMenuState));
         task->unk24 = menu;
-        bBuildLearnedSkillMenu(lbl_8030B7F4.partyMembers[lbl_80347330],
-                   &lbl_8030B7F4.characters[lbl_8030B7F4.partyMembers[lbl_80347330]], menu);
+        bBuildLearnedSkillMenu(gameState.party[lbl_80347330],
+                   &gameState.characters[gameState.party[lbl_80347330]], menu);
         menu->selectedIndex = 0;
         menu->pageIndex = 0;
         menu->pageCount = 1;

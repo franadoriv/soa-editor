@@ -92,7 +92,6 @@ typedef struct MapRenderRequest { u8 descriptor[0xC0]; } MapRenderRequest;
 typedef struct MapCallbackEntry { char name[16]; UnkTaskCallback callback; } MapCallbackEntry;
 typedef struct MapNameEntry { s16 number; s8 part; u8 pad3; const u8 *name; } MapNameEntry;
 typedef struct MapInputRepeat { s8 counts[12]; } MapInputRepeat;
-typedef struct MapPartyEntry { u8 pad0[0x24]; u32 experience; u8 pad28[0x34]; } MapPartyEntry;
 typedef union MapFlags {
     u32 words[0x33];
     struct { u8 pad0[0x80]; u32 unk80, unk84, unk88; u8 pad8C[0x3C]; u32 unkC8; } fields;

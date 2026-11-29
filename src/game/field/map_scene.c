@@ -1,6 +1,7 @@
 #include "game/field/map_scene.h"
 #include "game/memory.h"
 #include "game/controller.h"
+#include "game/system/game_state.h"
 
 
 void GXInvalidateTexAll(void);
@@ -169,7 +170,6 @@ extern char lbl_8030A3D4[], lbl_8030A4D4[], lbl_8030A5D4[];
 extern MapAngles lbl_8030A764[2];
 extern MapVector lbl_8030A77C[2];
 extern u8 lbl_8030A794[];
-extern MapPartyEntry lbl_8030B7F4[];
 extern MapFlags lbl_80310B3C;
 extern MapSystem lbl_80310A1C;
 extern MapInputRepeat lbl_80311A14[];
@@ -462,7 +462,7 @@ s32 mapUpdateSceneSelector(void) {
                     }
                 }
                 for (i = 0; i < 3; ++i) {
-                    lbl_8030B7F4[i].experience = 500;
+                    gameState.characters[i].experience = 500;
                     characterRebuildFromExperience(i);
                 }
                 partyRecalcDerivedStats();

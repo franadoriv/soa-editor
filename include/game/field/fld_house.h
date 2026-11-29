@@ -32,13 +32,13 @@ typedef struct fldHouseParameters {
     s32 targetYawDegrees;
 } fldHouseParameters;
 
-typedef struct Unk_800DE228_Table { u32 unk0, unk4; void *unk8; } Unk_800DE228_Table;
+typedef struct fldHouseTable { u32 unk0, unk4; void *unk8; } fldHouseTable;
 typedef struct fldHouseResource {
     u32 unk0, id;
     u8 unk8[8];
     fldHouseParameters *parameters;
     u8 unk14[8];
-    Unk_800DE228_Table *motions;
+    fldHouseTable *motions;
     u8 unk20[0x34];
     f32 baseYawDegrees;
 } fldHouseResource;
@@ -54,7 +54,7 @@ typedef struct fldHouseWork {
     u8 unk4C[0x28];
     s16 unk74;
     u8 unk76[0x72];
-    Unk_800DE228_Table *motion;
+    fldHouseTable *motion;
     void *secondaryMotion;
     u8 unkF0[0x10];
     fldHouseTextureList *textureList;

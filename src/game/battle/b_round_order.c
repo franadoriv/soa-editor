@@ -2,12 +2,12 @@
 #include "game/battle/b_mlk_file_utils.h"
 #include "game/battle/battle_action_helpers.h"
 #include "game/battle/b_battle_calculations.h"
+#include "game/system/game_state.h"
 
 /* The service header has an incompatible shared-plan declaration. */
 extern s32 bGetActionTurnPriorityClass(s32);
 extern s32 rand(void);
 extern void qsort(void *, u32, u32, s32 (*)(const void *, const void *));
-extern bRoundLearnedAbilitiesView lbl_8030B7F4[];
 extern bRoundConsumableItemView lbl_802C7C34[80];
 extern battlePartyProperties lbl_8030B4D4;
 extern s8 lbl_803092F4[12];
@@ -210,7 +210,7 @@ void bPrepareRoundTurnOrder(void)
         command = &plan_rows()[actorSlot];
         if (command->actionId == 0x53) {
             partnerSlot = (s8)command->targetSlot;
-            partnerAbilities = &lbl_8030B7F4[((bRoundActorIdentityView *)lbl_80309700[partnerSlot]->unk24)->actorId];
+            partnerAbilities = (bRoundLearnedAbilitiesView *)(&gameState.characters[((bRoundActorIdentityView *)lbl_80309700[partnerSlot]->unk24)->actorId]);
             if ((partnerAbilities->learnedSkillBits32To39 & 0xF0) || partnerAbilities->learnedSkillBits40To47 != 0 || (partnerAbilities->learnedSkillBits48To55 & 3)) {
                 rankEntry->priority = 0x80000;
                 for (scanIndex = 0; scanIndex < rankedActorCount; scanIndex++) {

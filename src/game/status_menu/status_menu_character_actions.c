@@ -1,5 +1,6 @@
 #include "game/status_menu/status_menu_character_actions.h"
 #include "game/graphics/text_font.h"
+#include "game/system/game_state.h"
 typedef statusMenuBasicWidgetWork Work;
 typedef statusMenuBasicSpriteLayout Init;
 typedef statusMenuDetailLabelConfig Label;
@@ -11,7 +12,6 @@ typedef menuPanelSpriteImage Sprite;
 
 extern Context lbl_80306F88;
 extern Menu lbl_80307638[17];
-extern statusMenuPartyPlayerView lbl_8030B7F4;
 extern UnkTask *lbl_8034710C;
 extern s32 lbl_80347110,lbl_803475D8;
 extern void *lbl_80347154,*lbl_803470F0,*lbl_803470E8,*lbl_803470F4;
@@ -38,7 +38,6 @@ extern void personTintSprite(s32,Sprite *);
 
 #define C lbl_80306F88
 #define S lbl_80307638
-#define PLAYER lbl_8030B7F4
 #define M (*(Menu **)lbl_8034710C->unk24)
 #define W(index) ((Work *)C.widgetTasks[index]->unk24)
 #define A(index) (&W(index)->motion.animation)
@@ -211,7 +210,7 @@ const char statusMenuLevelLabel[4]="Lv",statusMenuLevelMpFormat[4]="%2d",statusM
 void statusMenuDrawPartyMemberStatus(Work *work)
 {
     PersonState *state=work->config; s32 x,y,left,labelX,valueX,top,bottom; f32 savedTextPriority;
-    statusMenuPartyCharacterView *person=&PLAYER.entries[state->characterId];
+    statusMenuPartyCharacterView *person=(statusMenuPartyCharacterView *)(&gameState.characters[state->characterId]);
     state->character=person; state->level=person->level;
     state->currentHp=person->currentHp; state->maxHp=person->maxHp;
     state->currentMp=person->currentMp; state->maxMp=person->maxMp;
@@ -225,7 +224,7 @@ void statusMenuDrawPartyMemberStatus(Work *work)
 }
 void statusMenuInitPartyMemberConfig(PersonState *state,s32 characterId,f32 depth)
 {
-    statusMenuPartyCharacterView *person=&PLAYER.entries[(s8)characterId];
+    statusMenuPartyCharacterView *person=(statusMenuPartyCharacterView *)(&gameState.characters[(s8)characterId]);
     state->unk0=depth; state->characterId=characterId; state->character=person;
     state->level=person->level; state->currentHp=person->currentHp; state->maxHp=person->maxHp;
     state->currentMp=person->currentMp; state->maxMp=person->maxMp;
@@ -308,7 +307,7 @@ void statusMenuDrawActionLabel(Work *work)
     case 2: nextMenu=10; kind=2; listBank=3; break; \
     case 3: nextMenu=8; kind=3; listBank=2; break; \
     } \
-    characterId=PLAYER.fields.party[S[1].selectionIndex]; \
+    characterId=gameState.party[S[1].selectionIndex]; \
     for(i=0;i<7;i++) { \
         state=W(51+listBank*7+i)->config; \
         switch(kind) { \
@@ -326,8 +325,8 @@ s32 statusMenuUpdateCharacterActions(void)
     switch(C.menuPhases[3]) {
     case 0:
         statusMenuInitCharacterActionSelection(); statusMenuShowCharacterActionWidgets(); statusMenuResetCharacterActionPositions(); statusMenuAnimateCharacterActionEntry();
-        statusMenuSetStatPanelCharacter(PLAYER.fields.party[S[1].selectionIndex]);
-        statusMenuSetCharacterActionTintedImage(PLAYER.fields.party[S[1].selectionIndex],(s8)S[1].selectionIndex);
+        statusMenuSetStatPanelCharacter(gameState.party[S[1].selectionIndex]);
+        statusMenuSetCharacterActionTintedImage(gameState.party[S[1].selectionIndex],(s8)S[1].selectionIndex);
         C.menuPhases[3]=2; break;
     case 2:
         if(statusMenuHasActiveWidgetAnimation()==0) C.menuPhases[3]=3;
@@ -384,7 +383,7 @@ void statusMenuDrawCharacterActionArrows(void)
     } \
 } while(0)
 #define EXTRA_BANK(sx,command) do { \
-    if(PLAYER.fields.party[menu->secondaryIndex]==0 && fn_80193F78()!=0) { \
+    if(gameState.party[menu->secondaryIndex]==0 && fn_80193F78()!=0) { \
         animation=A(50); menuAnimSetMoveTarget(animation,6,-1,sx,317.0f); animSetStateAndDelay(animation,command,0); \
     } \
 } while(0)
@@ -446,7 +445,7 @@ void statusMenuUpdateCharacterActionSwitch(void)
 void statusMenuRefreshCharacterActionPanels(void)
 {
     Menu *menu=M; s32 characterId,partySlot=menu->secondaryIndex,i; Animation *animation; void *state;
-    S[1].selectionIndex=partySlot; characterId=PLAYER.fields.party[partySlot]; statusMenuSetCharacterActionTintedImage(characterId,(s8)partySlot);
+    S[1].selectionIndex=partySlot; characterId=gameState.party[partySlot]; statusMenuSetCharacterActionTintedImage(characterId,(s8)partySlot);
     animation=A(S[1].selectionIndex); statusMenuSetWidgetTargetPosition(animation,-348.0f,61.0f); statusMenuSetWidgetPosition(animation,-348.0f,61.0f); menuAnimSetExpanded(animation);
     for(i=0;i<15;i++) {
         state=W(35+i)->config;
@@ -482,18 +481,18 @@ void statusMenuSlideCharacterActionSwitch(s32 unusedPage,s32 direction)
     switch(menu->pageIndex) {
     case 0:
         SLIDE_BANK(35,4,3);
-        if(PLAYER.fields.party[partySlot]==0 && fn_80193F78()!=0) {
+        if(gameState.party[partySlot]==0 && fn_80193F78()!=0) {
             animation=A(50); menuAnimSetMoveTarget(animation,6,command,endX,256.0f+startY); animSetStateAndDelay(animation,15,4);
         }
         break;
     case 1: SLIDE_BANK(39,5,4); break;
     case 2: SLIDE_REGULAR(); break;
     }
-    previousHasSkills=actorHasAnyLearnedSkill(PLAYER.fields.party[menu->previousSecondaryIndex]);
-    if(actorHasAnyLearnedSkill(PLAYER.fields.party[menu->secondaryIndex])!=previousHasSkills) {
+    previousHasSkills=actorHasAnyLearnedSkill(gameState.party[menu->previousSecondaryIndex]);
+    if(actorHasAnyLearnedSkill(gameState.party[menu->secondaryIndex])!=previousHasSkills) {
         switch(direction) {
         case 0:
-            if(actorHasAnyLearnedSkill(PLAYER.fields.party[menu->secondaryIndex])==1) {
+            if(actorHasAnyLearnedSkill(gameState.party[menu->secondaryIndex])==1) {
                 animation=A(32); animationFinishImmediately(animation); menuAnimSetMoveTarget(animation,6,-1,startX,extraY); animSetStateAndDelay(animation,15,1); menu->enabledSelectionMask|=2;
             } else {
                 if(menu->selectionIndex==1) {
@@ -503,7 +502,7 @@ void statusMenuSlideCharacterActionSwitch(s32 unusedPage,s32 direction)
             }
             break;
         case 1:
-            if(actorHasAnyLearnedSkill(PLAYER.fields.party[menu->previousSecondaryIndex])==1) {
+            if(actorHasAnyLearnedSkill(gameState.party[menu->previousSecondaryIndex])==1) {
                 animation=A(32); animationFinishImmediately(animation); menuAnimSetMoveTarget(animation,6,-1,startX,extraY); animSetStateAndDelay(animation,15,1);
             }
             break;
@@ -514,7 +513,7 @@ void statusMenuSlideCharacterActionSwitch(s32 unusedPage,s32 direction)
 void statusMenuInitCharacterActionSelection(void)
 {
     Menu *menu=M; s32 i; s8 partyCount; u32 partyMask=0;
-    menu->enabledSelectionMask=statusMenuGetCharacterActionMask(PLAYER.fields.party[S[1].selectionIndex]); menu->unk4C=7;
+    menu->enabledSelectionMask=statusMenuGetCharacterActionMask(gameState.party[S[1].selectionIndex]); menu->unk4C=7;
     menu->secondaryIndex=S[1].selectionIndex; menu->previousSecondaryIndex=S[1].selectionIndex; menu->enabledSecondaryMask=0;
     partyCount=C.partyCount;
     i=0; while(i<partyCount) { partyMask|=1u<<i; i++; }
@@ -536,7 +535,7 @@ void statusMenuInitCharacterActionSelection(void)
     switch(menu->pageIndex) { \
     case 0: \
         EXIT_BANK(35,4,3); \
-        if(PLAYER.fields.party[menu->secondaryIndex]==0 && fn_80193F78()!=0) { \
+        if(gameState.party[menu->secondaryIndex]==0 && fn_80193F78()!=0) { \
             animation=A(50); menuAnimSetMoveTarget(animation,6,5,668.0f,317.0f); animSetStateAndDelay(animation,15,5); \
         } break; \
     case 1: EXIT_BANK(39,5,4); break; \
@@ -589,7 +588,7 @@ void statusMenuAnimateCharacterActionEntry(void)
         else { menuAnimSetMoveTarget(animation,6,4,lbl_8034ADA4,(f32)(61+i*64)); animSetStateAndDelay(animation,15,(u16)(i+1)); }
         i++;
     }
-    if(PLAYER.fields.party[menu->secondaryIndex]==0 && fn_80193F78()!=0 && menu->pageIndex==0) {
+    if(gameState.party[menu->secondaryIndex]==0 && fn_80193F78()!=0 && menu->pageIndex==0) {
         animation=A(50); menuAnimSetMoveTarget(animation,6,4,lbl_8034ADA4,lbl_8034ADAC); animSetStateAndDelay(animation,15,5);
     }
 }

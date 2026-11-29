@@ -14,10 +14,10 @@ typedef struct sbScriptStatusView {
     u8 unk10E[0x12];
 } sbScriptStatusView;
 typedef struct sbFlagWordsView { u32 words[64]; } sbFlagWordsView;
-typedef struct Unk_8012910C_Scene { u8 unk0[0xC5C]; s32 unkC5C; } Unk_8012910C_Scene;
+typedef struct sbSceneState { u8 unk0[0xC5C]; s32 unkC5C; } sbSceneState;
 typedef struct sbSceneSlotView { u32 phaseCount, totalFrames; void *phases; } sbSceneSlotView;
 typedef struct sbNametagBindingView { u32 resource, objectId; } sbNametagBindingView;
-typedef struct Unk_8012910C_Course { u8 unk0[0x2E]; s16 unk2E; u8 unk30[0xE]; } Unk_8012910C_Course;
+typedef struct sbSceneCourse { u8 unk0[0x2E]; s16 unk2E; u8 unk30[0xE]; } sbSceneCourse;
 typedef struct sbStatusPanelInit { u32 resource, textureIndex; u16 panelIndex; u8 unkA[2]; s32 maxHp, currentHp; } sbStatusPanelInit;
 typedef union sbEnemyDefinitionIdList { s32 values[8]; f64 alignment; } sbEnemyDefinitionIdList;
 /* [V] The existing pool is addressed at +58, +7C and +88 in 80129CA8.
@@ -34,7 +34,7 @@ typedef struct sbNameStringPool {
 extern sbFieldLocationView lbl_80311AC0;
 extern sbScriptStatusView lbl_80310A1C;
 extern sbFlagWordsView lbl_80310B3C;
-extern Unk_8012910C_Scene lbl_8030CEA0;
+extern sbSceneState lbl_8030CEA0;
 extern sbCameraParametersView lbl_8031191C;
 extern sbNameStringPool lbl_802B3388;
 extern sbShipEntry lbl_80308EF8[8];
@@ -42,7 +42,7 @@ extern sbSceneSlotView lbl_80308F98[32];
 extern sbNametagBindingView lbl_80308EB8[8];
 extern sbScenePhaseView *lbl_803472A4;
 extern sbSceneScheduleView *lbl_803472A8;
-extern Unk_8012910C_Course *lbl_8034727C;
+extern sbSceneCourse *lbl_8034727C;
 extern u32 *lbl_803472CC;
 extern UnkTask *lbl_803472A0, *lbl_80347454, *lbl_80347588;
 extern sbActorWorkView *lbl_80347450;

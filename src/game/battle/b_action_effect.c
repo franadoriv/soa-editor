@@ -1,5 +1,6 @@
 #include "game/battle/b_action_effect.h"
 #include "game/battle/b_battle_calculations.h"
+#include "game/system/game_state.h"
 
 extern UnkTask *lbl_80309700[12];
 extern bEffectSuccessActorView *lbl_80309DE4[12];
@@ -7,7 +8,6 @@ extern bEffectSuccessSelectionView lbl_80309174[12];
 extern bEffectSuccessAbilityView lbl_802C4BF0[];
 extern bEffectSuccessSkillView lbl_802AD440[];
 extern bEffectSuccessItemView lbl_802C7C34[];
-extern bEffectSuccessPartyView lbl_8030B7F4;
 
 /* NON_MATCHING: bQueueActionEffect - Two switch/default forms retain a branch tree instead of the private jump table and extra query-argument sign extensions. */
 void bQueueActionEffect(s32 sourceSlot, s32 targetSlot, s32 effectMode, s32 effectKind)
@@ -43,7 +43,7 @@ void bQueueActionEffect(s32 sourceSlot, s32 targetSlot, s32 effectMode, s32 effe
                     targetSlot = targetActor->stats.fixed.magicDefense;
                 }
             } else {
-                s8 characterId = lbl_8030B7F4.partyMembers[(s16)sourceSlot];
+                s8 characterId = gameState.party[(s16)sourceSlot];
                 if (characterId == 2 || characterId == 1) {
                     sourceSlot = sourceActor->stats.fixed.magicAttack;
                     targetSlot = targetActor->stats.fixed.magicDefense;

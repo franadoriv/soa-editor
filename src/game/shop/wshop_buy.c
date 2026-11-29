@@ -2,6 +2,7 @@
 #include "game/graphics/text_font.h"
 #include "game/memory.h"
 #include "game/system/task_scheduler.h"
+#include "game/system/game_state.h"
 
 #pragma dont_inline on
 
@@ -11,7 +12,6 @@ typedef WshopMenuAnimation Animation;
 typedef WshopEquipRowLayout Layout;
 typedef WshopBuyEntry Entry;
 
-extern WshopBuyPlayerView lbl_8030B7F4;
 extern WshopBuyBattleView lbl_8030B4D4;
 extern WshopTaskView *lbl_803471B8;
 extern WshopStockView lbl_802EC0A0[];
@@ -44,7 +44,6 @@ extern const u8 wshopQuantityPrefix[4];
 #define ANIM(i) (CHILD(i)->primaryAnimation)
 #define GRID (CHILD(8)->grid)
 #define SHOP lbl_803471B8
-#define PLAYER lbl_8030B7F4
 #define INPUT(key) inputGetButtonPressWithRepeat(0,key)
 #define BUTTONS (lbl_80311A60.unk0->unk8)
 #define ENTRY_AT(row,column) (&INVENTORY->entries[(u8)(row)*6+(u8)(column)])
@@ -80,7 +79,7 @@ extern const u8 wshopQuantityPrefix[4];
 } while(0)
 #define UPDATE_COST() do { \
     u32 price=(u16)itemGetPrice((s16)W->selectedItemOrEntryId); s32 remaining; \
-    W->pendingMoney=price*W->quantityOrEntryIndex; remaining=(s32)(PLAYER.currency-W->pendingMoney); \
+    W->pendingMoney=price*W->quantityOrEntryIndex; remaining=(s32)(((u32)gameState.money)-W->pendingMoney); \
     W->resultingMoney=remaining<0?0:remaining; \
 } while(0)
 #define SHOW_BASE() do { VISIBLE(0,1); VISIBLE(3,1); VISIBLE(1,1); VISIBLE(2,1); VISIBLE(8,1); VISIBLE(7,1); } while(0)
@@ -110,7 +109,7 @@ extern const u8 wshopQuantityPrefix[4];
     if(wshopUpdateMemberEquipRowBrightness(task)!=0) W->selectedEquipRow=4; \
 } while(0)
 #define REFRESH_SHIP() do { \
-    shipFillStatsWithActiveCrew(&lbl_8030B4D4.prefix.shipStats,&PLAYER.ship.prefix); wshopRefreshShipStatus(); wshopRefreshAvailableItemCount((s16)W->selectedItemOrEntryId); \
+    shipFillStatsWithActiveCrew(&lbl_8030B4D4.prefix.shipStats,(WshopShipView *)&gameState.ship); wshopRefreshShipStatus(); wshopRefreshAvailableItemCount((s16)W->selectedItemOrEntryId); \
 } while(0)
 
 /* NON_MATCHING: wshopDrawTransactionQuantity - Named coordinate/pointer and inline-expression probes retain short-coordinate narrowing and quantity/animation register differences; callees consume the same signed low halfwords. */
@@ -223,10 +222,10 @@ hide_confirm:
         break;
     case 6:
         if(BUTTONS&0x100) {
-            PLAYER.currency-=W->pendingMoney; W->pendingMoney=0;
+            gameState.money-=W->pendingMoney; W->pendingMoney=0;
         } else if(W->pendingMoney<=W->moneyTransferStep) {
-            PLAYER.currency-=W->pendingMoney; W->pendingMoney=0;
-        } else { W->pendingMoney-=W->moneyTransferStep; PLAYER.currency-=W->moneyTransferStep; }
+            gameState.money-=W->pendingMoney; W->pendingMoney=0;
+        } else { W->pendingMoney-=W->moneyTransferStep; gameState.money-=W->moneyTransferStep; }
         if(W->pendingMoney==0) {
             itemAddToInventory((s16)W->selectedItemOrEntryId,(u8)W->quantityOrEntryIndex); wshopBuildBuyItemList(task);
             W->submenuState=7; wshopReplaceSound(24); W->moneyTransferStep=0;
@@ -264,7 +263,7 @@ hide_confirm:
             break;
         case 5: case 6:
             if((lbl_80310A1C.unk6>=0 && lbl_80310A1C.unk6<5) || lbl_80310A1C.unk6==12) W->submenuState=10;
-            else if(itemGetEquipAvailability(0,(s16)W->selectedItemOrEntryId)==2 && PLAYER.ship.fields.shipId!=-1) { OPEN_PREVIEW(); }
+            else if(itemGetEquipAvailability(0,(s16)W->selectedItemOrEntryId)==2 && gameState.ship.id!=-1) { OPEN_PREVIEW(); }
             else W->submenuState=10;
             break;
         case 3: case 4: case 7: W->submenuState=10; break;
@@ -317,7 +316,7 @@ hide_confirm:
             WshopEquipMakeParametaS((s16)W->selectedItemOrEntryId,2); WshopEquipMakeParametaS((s16)W->selectedItemOrEntryId,3);
             layout=wshopEquipPreviewRowLayout;
             for(rowIndex=0;rowIndex<4;rowIndex++,layout++) {
-                brightness=PLAYER.ship.fields.accessoriesWithExtraSlot[rowIndex]==W->selectedItemOrEntryId?0.7f:1.0f;
+                brightness=gameState.ship.accessories[rowIndex]==W->selectedItemOrEntryId?0.7f:1.0f;
                 W->children[layout->childIndex]=wshopCreateShipSlotPanel(task,(u16)rowIndex,0,brightness);
                 SLIDE(layout->childIndex,layout->openX,4,(u16)(2+rowIndex*2));
             }
@@ -329,7 +328,7 @@ hide_confirm:
             WshopEquipMakeParametaS((s16)W->selectedItemOrEntryId,0); WshopEquipMakeParametaS((s16)W->selectedItemOrEntryId,1); WshopEquipMakeParametaS((s16)W->selectedItemOrEntryId,2);
             layout=wshopEquipPreviewRowLayout;
             for(rowIndex=0;rowIndex<3;rowIndex++,layout++) {
-                brightness=PLAYER.ship.fields.cannons[rowIndex]==W->selectedItemOrEntryId?0.7f:1.0f;
+                brightness=gameState.ship.cannons[rowIndex]==W->selectedItemOrEntryId?0.7f:1.0f;
                 W->children[layout->childIndex]=wshopCreateShipSlotPanel(task,(u16)rowIndex,1,brightness);
                 SLIDE(layout->childIndex,layout->openX,4,(u16)(2+rowIndex*2));
             }
@@ -461,17 +460,17 @@ person_refreshed:
     case 20:
         if(INPUT(1)) {
             if(W->selectedEquipRow>=4 || W->equipmentChanged[W->selectedEquipRow]==0) break;
-            if(W->shipAccessoryMode==0) PLAYER.ship.fields.cannons[W->selectedEquipRow]=W->originalEquipment[0][W->selectedEquipRow];
-            else PLAYER.ship.fields.accessoriesWithExtraSlot[W->selectedEquipRow]=W->originalEquipment[0][W->selectedEquipRow];
+            if(W->shipAccessoryMode==0) gameState.ship.cannons[W->selectedEquipRow]=W->originalEquipment[0][W->selectedEquipRow];
+            else gameState.ship.accessories[W->selectedEquipRow]=W->originalEquipment[0][W->selectedEquipRow];
             W->equipmentChanged[W->selectedEquipRow]=0; REFRESH_SHIP(); wshopUpdateShipEquipRowBrightness(task); HIGHLIGHT_ROWS();
         } else if(BUTTONS&0x100) {
             if(W->selectedEquipRow<4) {
                 if(W->shipAccessoryMode==0) {
-                    if(PLAYER.ship.fields.cannons[W->selectedEquipRow]==W->selectedItemOrEntryId || W->availableCount==0) { wshopReplaceSound(3); break; }
-                    PLAYER.ship.fields.cannons[W->selectedEquipRow]=W->selectedItemOrEntryId; W->equipmentChanged[W->selectedEquipRow]=1; wshopReplaceSound(22);
+                    if(gameState.ship.cannons[W->selectedEquipRow]==W->selectedItemOrEntryId || W->availableCount==0) { wshopReplaceSound(3); break; }
+                    gameState.ship.cannons[W->selectedEquipRow]=W->selectedItemOrEntryId; W->equipmentChanged[W->selectedEquipRow]=1; wshopReplaceSound(22);
                 } else {
-                    if(PLAYER.ship.fields.accessoriesWithExtraSlot[W->selectedEquipRow]==(s16)W->selectedItemOrEntryId || W->availableCount==0) { wshopReplaceSound(3); break; }
-                    PLAYER.ship.fields.accessoriesWithExtraSlot[W->selectedEquipRow]=(s16)W->selectedItemOrEntryId; W->equipmentChanged[W->selectedEquipRow]=1; wshopReplaceSound(22);
+                    if(gameState.ship.accessories[W->selectedEquipRow]==(s16)W->selectedItemOrEntryId || W->availableCount==0) { wshopReplaceSound(3); break; }
+                    gameState.ship.accessories[W->selectedEquipRow]=(s16)W->selectedItemOrEntryId; W->equipmentChanged[W->selectedEquipRow]=1; wshopReplaceSound(22);
                 }
                 wshopReplaceSound(2); REFRESH_SHIP(); if(wshopUpdateShipEquipRowBrightness(task)!=0) W->selectedEquipRow=4;
                 wshopUpdateShipEquipRowBrightness(task); HIGHLIGHT_ROWS();
@@ -650,7 +649,7 @@ void wshopRestoreBuyPanels(UnkTask *task)
 void wshopBuildBuyItemList(UnkTask *task)
 {
     WshopStockView *shop=&lbl_802EC0A0[lbl_803473BC];
-    WshopBuyPlayerView *player=&PLAYER;
+    WshopBuyPlayerView *player=(WshopBuyPlayerView *)(&gameState);
     u32 stockIndex,itemCount;
     s16 itemId;
     s8 unavailable;
@@ -699,7 +698,7 @@ u8 wshopStepOwnedWeaponElement(s8 step, u8 currentElement)
 
 u8 itemAdjustPurchaseQuantity(s32 direction,u8 quantity,u16 itemId)
 {
-    u32 purchaseLimit=PLAYER.currency/(u16)itemGetPrice((s16)itemId);
+    u32 purchaseLimit=((u32)gameState.money)/(u16)itemGetPrice((s16)itemId);
     u32 stackSpace,newQuantity;
     if(purchaseLimit==0) return 0;
     if(purchaseLimit>99) purchaseLimit=99;

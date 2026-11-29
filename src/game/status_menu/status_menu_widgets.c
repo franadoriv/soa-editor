@@ -1,4 +1,5 @@
 #include "game/status_menu/status_menu_widgets.h"
+#include "game/system/game_state.h"
 
 #pragma dont_inline on
 
@@ -17,7 +18,6 @@ extern const f32 statusMenuWideMinusOffset[2];
 extern StatusMenuContext lbl_80306F88;
 extern StatusMenuItemDetail lbl_803072E8[6];
 extern Menu lbl_80307638[22];
-extern StatusMenuPlayerView lbl_8030B7F4;
 extern StatusMenuDerivedStatsView lbl_8030B4D4;
 extern StatusMenuGameModeView lbl_80310A1C;
 extern StatusMenuItemIconView lbl_802D7E4C[];
@@ -41,7 +41,7 @@ extern void spriteDrawFieldImageTilesWithState(Sprite *,s32,s32,f32,f32,f32,f32)
 extern void drawStateInitDefault(Display *),drawStatePush(Display *),drawStatePop(s32),gfxApplyDrawState(void);
 extern void animationFinishImmediately(Animation *),animationUpdate(Animation *),menuAnimUpdateEdgePoints(Animation *);
 extern s32 menuAnimIsActive(Animation *);
-extern s32 itemGetEffectValue(s32,s32),itemGetCategory(s32),itemGetEquipAvailability(s32,s32),characterHasLearnedSkill(StatusMenuCharacterView *,s32);
+extern s32 itemGetEffectValue(s32,s32),itemGetCategory(s32),itemGetEquipAvailability(s32,s32),characterHasLearnedSkill(CharacterRecord *,s32);
 extern void *itemGetName(s32);
 extern void menuBuildEquipmentItemList(Result *),menuBuildInventoryItemList(Result *),menuBuildLearnedSpellList(Result *),menuBuildSpecialAbilityList(Result *);
 extern s32 padRumbleUpdate(s32,Vibration *),padRumbleStop(s32),mainGetPlayTimeSeconds(void);
@@ -80,7 +80,6 @@ void (*statusMenuStateHandlers[21])(void)={
 
 #define C lbl_80306F88
 #define S lbl_80307638
-#define PLAYER lbl_8030B7F4
 #define W(index) ((Widget *)C.tasks[index]->unk24)
 #define CURRENT (((StatusMenuParentWork *)lbl_8034710C->unk24)->unk0)
 #define QUERY(result,scope) do { \
@@ -126,10 +125,10 @@ s32 statusMenuGetShipEquipmentIconKind(s32 id)
 }
 void personTintSprite(s32 actor,Sprite *sprite)
 {
-    StatusMenuPlayerView *player=&PLAYER;
+    StatusMenuPlayerView *player=(StatusMenuPlayerView *)(&gameState);
     s32 selected=(s8)actor;
-    StatusMenuCharacterView *person=&player->entries[selected];
-    switch(person->unkF) {
+    CharacterRecord *person=&player->entries[selected];
+    switch((s8)person->weaponElement) {
     case 0: sprite->unk4->unk14=0xFF20FF0A; break;
     case 1: sprite->unk4->unk14=0xFFFF4020; break;
     case 2: sprite->unk4->unk14=0xFFC800FF; break;
@@ -149,7 +148,7 @@ s32 statusMenuCanShowShipPanels(void)
 {
     s32 mode=lbl_80310A1C.unk6;
     switch(mode) { case 0: case 1: case 2: case 3: case 4: case 12: return 0; }
-    return PLAYER.fields.party[0]==0;
+    return gameState.party[0]==0;
 }
 void fn_8019540C(void) {}
 /* NON_MATCHING: statusMenuRefreshEquipmentComparisonCache - result-stack layout and cached selection/menu register allocation differ */
@@ -157,7 +156,7 @@ void statusMenuRefreshEquipmentComparisonCache(void)
 {
     Result result; Menu *menu; s32 selected;
     menu=CURRENT; selected=(s8)menu->unk4;
-    result.unk0=PLAYER.fields.party[S[1].unk4];
+    result.unk0=gameState.party[S[1].unk4];
     result.unk4=S[8].unk4+1; result.unk8=menu->unk44;
     menuBuildEquipmentItemList(&result);
     statusMenuLoadItemDetailCache(3,result.unk10[selected].unk6,(s8)(S[8].unk4+1));
@@ -175,7 +174,7 @@ s8 statusMenuGetSelectedEntryEnabled(Result *result)
 Menu *statusMenuQueryCurrentActionList(Result *result)
 {
     Menu *menu; s32 scope,index;
-    s8 actor=PLAYER.fields.party[S[1].unk4];
+    s8 actor=gameState.party[S[1].unk4];
     /* The caller selects 0..3; the reference has no default initialization. */
     switch(S[3].unk4) {
     case 0: index=7; scope=0; break;
@@ -198,7 +197,7 @@ void statusMenuFinishAnimationsAndHideWidgets(void)
 /* NON_MATCHING: statusMenuGetCharacterActionMask - 36-entry search flag and return selection lower differently */
 s32 statusMenuGetCharacterActionMask(s32 actor)
 {
-    StatusMenuCharacterView *person=&PLAYER.entries[actor]; s32 i,found=0;
+    CharacterRecord *person=&gameState.characters[actor]; s32 i,found=0;
     for(i=0;i<36;i++) if(characterHasLearnedSkill(person,(s8)i)) { found=1; break; }
     if(found==1) return 15;
     return 13;
@@ -206,7 +205,7 @@ s32 statusMenuGetCharacterActionMask(s32 actor)
 /* NON_MATCHING: actorHasAnyLearnedSkill - 36-entry search loop/early return register allocation differs */
 s32 actorHasAnyLearnedSkill(s32 actor)
 {
-    StatusMenuCharacterView *person=&PLAYER.entries[actor]; s32 i;
+    CharacterRecord *person=&gameState.characters[actor]; s32 i;
     for(i=0;i<36;i++) if(characterHasLearnedSkill(person,(s8)i)) return 1;
     return 0;
 }
@@ -347,7 +346,7 @@ void statusMenuDrawBackgroundAndCounters(void)
     DRAW(15,-10199.8f,1.0f);
     sprite=LOOK(lbl_803470EC,15); sprite->unk14-=1.0f;
     sprite=LOOK(lbl_803470EC,15); sprite->unk18-=1.0f;
-    currency=PLAYER.fields.money; playSeconds=mainGetPlayTimeSeconds();
+    currency=gameState.money; playSeconds=mainGetPlayTimeSeconds();
     if(playSeconds>3599999) playSeconds=3599999;
     playMinutes=playSeconds/60; hours=playMinutes/60; minuteWithinHour=playMinutes%60;
     statusMenuDrawSignedNumber(currency,0xFF201008,1,531.0f,386.0f,-10199.85f);
@@ -385,10 +384,10 @@ void statusMenuCreateWidgets(void)
     fn_80198A0C(); statusMenuCreateCharacterComparisonPanels(0); statusMenuCreateTextCountLabels(); statusMenuCreateCompanionDetailWidgets(); statusMenuCreateCharacterStatPanels(0);
     statusMenuCreateRankLabel(); statusMenuCreateEquippedItemDetails(0); statusMenuCreateEquipmentComparisonDetails(0); statusMenuCreateIconSelector();
     mode=lbl_80310A1C.unk6;
-    if(mode!=12 && !(mode>=0 && mode<=4) && PLAYER.fields.party[0]==0) { statusMenuCreateShipOverviewPanel(); fn_8019936C(); statusMenuCreateShipStatAndComparisonPanels(); statusMenuCreateShipEquipmentSlotPanels(); }
+    if(mode!=12 && !(mode>=0 && mode<=4) && gameState.party[0]==0) { statusMenuCreateShipOverviewPanel(); fn_8019936C(); statusMenuCreateShipStatAndComparisonPanels(); statusMenuCreateShipEquipmentSlotPanels(); }
     statusMenuCreateInventoryListWidgets(0); statusMenuCreateScope1ListWidgets(0); statusMenuCreateScope2ListWidgets(0); statusMenuCreateEquipmentListWidgets(0);
     mode=lbl_80310A1C.unk6;
-    if(mode!=12 && !(mode>=0 && mode<=4) && PLAYER.fields.party[0]==0) statusMenuCreateScope4ListWidgets(0);
+    if(mode!=12 && !(mode>=0 && mode<=4) && gameState.party[0]==0) statusMenuCreateScope4ListWidgets(0);
     statusMenuCreateSelectionCursor(97); statusMenuCreateSelectionCursor(98); statusMenuCreateSelectionCursor(100); statusMenuCreateSelectionCursor(99);
     statusMenuCreateSelectionCursor(101); statusMenuCreateSelectionCursor(102); statusMenuCreateSelectionCursor(103);
     statusMenuCreateCrewComparisonWidgets(); statusMenuCreateEmptyGridWidget(); fn_8019844C(); fn_80198118(); statusMenuCreateOptionWidgets(); statusMenuCreateHelpTextWidget();
@@ -440,7 +439,7 @@ void statusMenuCreateCompanionDetailWidgets(void)
     INITIALIZE(widget,0.0f,0.0f,1,1.0f); BIND(149);
     MAKE(statusMenuEquipmentDetailTask,0xC); config=widget->unkBC;
     statusMenuInitEquipmentDetailSprites(&widget->unk74,1.0f);
-    statusMenuLoadItemDetailCache(5,PLAYER.entries[0].unk10,1);
+    statusMenuLoadItemDetailCache(5,gameState.characters[0].weaponId,1);
     statusMenuInitEquipmentDetailConfig(config,0,5,1,0.8f);
     INITIALIZE(widget,0.0f,128.0f,1,1.0f); BIND(150);
 }
@@ -475,7 +474,7 @@ void statusMenuCreateIconSelector(void)
     widget->unk0=0; config=fn_801E1C7C(8); widget->unkBC=config;
     statusMenuInitWeaponElementSelector(config,CURRENT);
     statusMenuInitWeaponElementSelectorSprites(&widget->unk74);
-    UNK_80194F88_INITIALIZE_POOL(widget,lbl_8034B4A0,400.0f,0,1.0f,lbl_8034B4A0); BIND(95);
+    STATUS_MENU_WIDGETS_INITIALIZE_POOL(widget,lbl_8034B4A0,400.0f,0,1.0f,lbl_8034B4A0); BIND(95);
 }
 /* NON_MATCHING: statusMenuCreateHelpTextWidget - 256.0f pool offset differs; externalizing its first use shifts later literal offsets */
 void statusMenuCreateHelpTextWidget(void)
@@ -483,7 +482,7 @@ void statusMenuCreateHelpTextWidget(void)
     extern const f32 lbl_8034B4A0;
     Widget *widget; UnkTask *task; StatusMenuContext *context=&C;
     MAKE(statusMenuHelpTextTask,8); statusMenuInitHelpTextSprites(&widget->unk74);
-    UNK_80194F88_INITIALIZE_POOL(widget,lbl_8034B4A0,256.0f,0,1.0f,lbl_8034B4A0); BIND(96);
+    STATUS_MENU_WIDGETS_INITIALIZE_POOL(widget,lbl_8034B4A0,256.0f,0,1.0f,lbl_8034B4A0); BIND(96);
     ((Config8 *)W(96)->unkBC)->value=0;
 }
 /* NON_MATCHING: statusMenuCreateCharacterStatPanels - three widget groups and skipped row slots use different loop/register layout */
@@ -548,10 +547,10 @@ void statusMenuCreateEquipmentComparisonDetails(s32 actor)
 void statusMenuCreateEquippedItemDetails(s32 actor)
 {
     Widget *widget; UnkTask *task; StatusMenuContext *context=&C; s32 i; s16 equipped; void *config;
-    StatusMenuCharacterView *person=&PLAYER.entries[(s8)actor];
+    CharacterRecord *person=&gameState.characters[(s8)actor];
     i=0; do {
         MAKE(statusMenuEquipmentDetailTask,0xC); config=widget->unkBC; statusMenuInitEquipmentDetailSprites(&widget->unk74,1.0f);
-        switch(i) { case 0: equipped=person->unk10; break; case 1: equipped=person->unk12; break; case 2: equipped=person->unk14; break; }
+        switch(i) { case 0: equipped=person->weaponId; break; case 1: equipped=person->armorId; break; case 2: equipped=person->accessoryId; break; }
         statusMenuLoadItemDetailCache(3,equipped,(s8)(i+1));
         statusMenuInitEquipmentDetailConfig(config,(s8)i,3,(s8)(i+1),0.8f);
         INITIALIZE(widget,0.0f,128.0f+(f32)(i*88),1,1.0f); BIND(90+i);
@@ -744,7 +743,7 @@ void statusMenuCreatePartyStatGrid(void)
 {
     Widget *widget; UnkTask *task; StatusMenuContext *context=&C; s32 row,column; u8 actor;
     for(row=0;row<C.partyCount;row++) {
-        actor=PLAYER.fields.party[row];
+        actor=gameState.party[row];
         for(column=0;column<5;column++) {
             MAKE(statusMenuCharacterPanelTask,0xB4);
             statusMenuRefreshCharacterPanelConfig(widget->unkBC,actor,(s8)row,(s8)column,0);
@@ -803,7 +802,7 @@ void statusMenuCreateShipStatAndComparisonPanels(void)
         case 11: statusMenuInitShipPanelConfig(config,14,-1); statusMenuInitShipDetailSprites(root,14); break;
         }
         widget=WORK(task);
-        UNK_80194F88_INITIALIZE_POOL(widget,lbl_8034B4A0,lbl_8034B508,0,1.0f,lbl_8034B4A0); BIND(108+i);
+        STATUS_MENU_WIDGETS_INITIALIZE_POOL(widget,lbl_8034B4A0,lbl_8034B508,0,1.0f,lbl_8034B4A0); BIND(108+i);
     } while(++i<12);
 }
 void statusMenuCreateShipOverviewPanel(void)
@@ -813,14 +812,14 @@ void statusMenuCreateShipOverviewPanel(void)
     MAKE_FRESH(statusMenuShipPanelTask,0xC); statusMenuInitShipPanelConfig(config,0,-1);
     statusMenuInitShipOverviewSprites(&WORK(task)->unk74);
     widget=WORK(task);
-    UNK_80194F88_INITIALIZE_POOL(widget,lbl_8034B4A0,lbl_8034B508,1,0.7f,lbl_8034B4A0); BIND(4);
+    STATUS_MENU_WIDGETS_INITIALIZE_POOL(widget,lbl_8034B4A0,lbl_8034B508,1,0.7f,lbl_8034B4A0); BIND(4);
 }
 /* NON_MATCHING: statusMenuCreatePartyMemberWidgets - unsigned roster byte and reloaded task work use different loop registers */
 void statusMenuCreatePartyMemberWidgets(void)
 {
     Widget *widget; UnkTask *task; StatusMenuContext *context=&C; void *config; s32 i; u8 actor;
     for(i=0;i<C.partyCount;i++) {
-        actor=PLAYER.fields.party[i]; MAKE_FRESH(statusMenuPartyMemberTask,0x20);
+        actor=gameState.party[i]; MAKE_FRESH(statusMenuPartyMemberTask,0x20);
         statusMenuInitPartyMemberConfig(config,actor,1.0f);
         statusMenuInitPartyMemberSprites(&WORK(task)->unk74,actor,(s8)i,1.0f);
         widget=WORK(task); INITIALIZE(widget,0.0f,(f32)(i*64),1,0.7f); BIND(i);
@@ -830,9 +829,9 @@ void statusMenuCreatePartyMemberWidgets(void)
 void statusMenuBindPlayerAndShipContext(void)
 {
     StatusMenuDerivedStatsView *battle=&lbl_8030B4D4;
-    StatusMenuPlayerView *player=&PLAYER; StatusMenuContext *context=&C;
-    context->partyCount=battle->partyCount; context->party=player->fields.party;
-    context->ship=player->fields.ship; context->shipStats=battle->shipStats;
+    GameState *player=&gameState; StatusMenuContext *context=&C;
+    context->partyCount=battle->partyCount; context->party=player->party;
+    context->ship=(u8 *)&player->ship; context->shipStats=battle->shipStats;
 }
 void statusMenuSetWidgetOpacity(Animation *animation,f32 value) { animation->unk34=value; }
 void statusMenuSetWidgetFadeEnabled(Animation *animation,s32 value) { animation->unk40=value; }

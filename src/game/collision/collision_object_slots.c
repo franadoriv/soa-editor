@@ -1,9 +1,9 @@
 #include "game/collision/collision_object_slots.h"
+#include "game/system/game_state.h"
 extern shipDefinition lbl_802D6740[];
 extern shipEquipmentDefinition lbl_802D7E4C[];
 extern shipAccessoryDefinition lbl_802D83EC[];
 extern shipCrewDefinition lbl_802D8E64[];
-extern shipSaveStateView lbl_8030B7F4;
 extern shipStatsStateView lbl_8030B4D4;
 extern s32 shipCrewIsActive(s8);
 extern void *memCopy(void *, const void *, u32);
@@ -23,39 +23,39 @@ s32 shipCrewGetModifierValue(s32 entry, s32 kind);
 
 s32 shipCrewBuildActiveRoster(s8 *roster);
 
-s32 shipSumModifierValueByKind(shipState *ship, s8 *roster, s32 kind);
-s32 shipGetEquipmentAttribute(shipState *ship, s8 *roster, shipEquipmentDefinition *item);
-s32 shipGetEquipmentCategory(shipState *ship, s8 *roster, shipEquipmentDefinition *item);
+s32 shipSumModifierValueByKind(ShipRecord *ship, s8 *roster, s32 kind);
+s32 shipGetEquipmentAttribute(ShipRecord *ship, s8 *roster, shipEquipmentDefinition *item);
+s32 shipGetEquipmentCategory(ShipRecord *ship, s8 *roster, shipEquipmentDefinition *item);
 
-s32 shipCalcEquipmentCost(shipState *ship, s8 *roster, shipEquipmentDefinition *item);
+s32 shipCalcEquipmentCost(ShipRecord *ship, s8 *roster, shipEquipmentDefinition *item);
 
-s32 shipCalcEquipmentPower(shipState *ship, s8 *roster, shipEquipmentDefinition *item);
+s32 shipCalcEquipmentPower(ShipRecord *ship, s8 *roster, shipEquipmentDefinition *item);
 
-s32 shipCalcValue(shipState *ship, s8 *roster);
+s32 shipCalcValue(ShipRecord *ship, s8 *roster);
 
-s32 fn_8021A83C(shipState *ship, s8 *roster);
+s32 fn_8021A83C(ShipRecord *ship, s8 *roster);
 
-s32 fn_8021A880(shipState *ship, s8 *roster);
+s32 fn_8021A880(ShipRecord *ship, s8 *roster);
 
-s32 fn_8021A940(shipState *ship, s8 *roster);
+s32 fn_8021A940(ShipRecord *ship, s8 *roster);
 
-s32 fn_8021A9C4(shipState *ship, s8 *roster);
+s32 fn_8021A9C4(ShipRecord *ship, s8 *roster);
 
-s32 fn_8021AB60(shipState *ship, s8 *roster);
+s32 fn_8021AB60(ShipRecord *ship, s8 *roster);
 
-s32 fn_8021AC20(shipState *ship, s8 *roster);
+s32 fn_8021AC20(ShipRecord *ship, s8 *roster);
 
-s32 fn_8021ACE0(shipState *ship, s8 *roster);
+s32 fn_8021ACE0(ShipRecord *ship, s8 *roster);
 
-s32 shipCalcMaxHp(shipState *ship, s8 *roster);
+s32 shipCalcMaxHp(ShipRecord *ship, s8 *roster);
 
-s32 shipCalcElementStat(shipState *ship, s8 *roster, s32 element);
+s32 shipCalcElementStat(ShipRecord *ship, s8 *roster, s32 element);
 
-void shipFillEquipmentSlotStats(shipEquipmentStats *output, shipState *ship, s8 *roster, s32 slot);
+void shipFillEquipmentSlotStats(shipEquipmentStats *output, ShipRecord *ship, s8 *roster, s32 slot);
 
-void shipFillStats(shipDerivedStats *output, shipState *ship, s8 *roster);
+void shipFillStats(shipDerivedStats *output, ShipRecord *ship, s8 *roster);
 
-void shipFillStatsWithActiveCrew(shipDerivedStats *output, shipState *ship);
+void shipFillStatsWithActiveCrew(shipDerivedStats *output, ShipRecord *ship);
 
 void shipRecalcStats(void);
 
@@ -68,14 +68,14 @@ static inline void equipDefinition(shipDefinition *definition)
     for (i = 0; i < 5; i++) {
         item = definition->equipment[i];
         if (shipIsValidEquipmentId(item)) {
-            lbl_8030B7F4.ship.equipment[i] = item;
+            gameState.ship.cannons[i] = item;
             inventoryAddItem(item);
         }
     }
     for (i = 0; i < 3; i++) {
         item = definition->accessories[i];
         if (item >= 440 && item <= 479) {
-            lbl_8030B7F4.ship.equipment[i] = item;
+            gameState.ship.cannons[i] = item;
             inventoryAddItem(item);
         }
     }

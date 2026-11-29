@@ -1,4 +1,5 @@
 #include "game/shop/wshop_panels.h"
+#include "game/system/game_state.h"
 
 typedef wshopPanelTask Task;
 typedef wshopPanelAnimation Animation;
@@ -30,11 +31,6 @@ typedef struct wshopComparisons { ActorPanel actors[4]; ShipPanel ship[4]; } wsh
 typedef struct wshopRootView {
     u8 unk0[0x24]; wshopRoster *roster; wshopComparisons *comparisons; ShopList *stock; Inventory *inventory;
 } wshopRootView;
-typedef struct GameState {
-    u8 unk0[0x34C]; u32 currency;
-    u8 unk350[4]; Item weapons[80],armor[80],accessory[80],ship[80];
-    u8 unk854[0x140]; Item consumable[30],special[40],other[40]; u8 unkB4C[0xA1C]; s8 shipId; u8 unk1569[0x17]; s16 shipWeapons[5],shipAccessories[3];
-} GameState;
 typedef struct TextRecord { const char *unk0,*unk4,*unk8; u8 unkC[0x1C]; } TextRecord;
 typedef struct DetailRecord { u8 unk0[4]; const char *titleText; u8 unk8[0x60]; } DetailRecord;
 typedef struct ShortRecord { const char *titleText; u8 unk4[0xC]; } ShortRecord;
@@ -59,14 +55,12 @@ typedef char ShipPanelSize[sizeof(ShipPanel) == 0xA8 ? 1 : -1];
 typedef char ActorValuesSize[sizeof(ActorValues) == 0x34 ? 1 : -1];
 typedef char ActorPanelSize[sizeof(ActorPanel) == 0x9C ? 1 : -1];
 typedef char StatsUISize[sizeof(wshopComparisons) == 0x510 ? 1 : -1];
-typedef char GameStateSize[sizeof(GameState) == 0x1590 ? 1 : -1];
 typedef char TextRecordSize[sizeof(TextRecord) == 0x28 ? 1 : -1];
 typedef char DetailRecordSize[sizeof(DetailRecord) == 0x68 ? 1 : -1];
 typedef char ShortRecordSize[sizeof(ShortRecord) == 0x10 ? 1 : -1];
 #endif
 
 extern wshopRootView *lbl_803471B8;
-extern GameState lbl_8030B7F4;
 extern MenuSpriteResources lbl_803082D0;
 extern Labels lbl_802EBF60;
 extern TextRecord lbl_802ED258[];
@@ -1967,7 +1961,7 @@ void currencyDisplayTaskUpdate(Task *task) {
             position.x = lbl_8034BA18 + animation3->x;
             position.z = lbl_8034BA1C;
             position.y = 14.0f + animation3->y;
-            drawNumberDigits(&position, 0, 8, lbl_8030B7F4.currency, animation3->unk34);
+            drawNumberDigits(&position, 0, 8, ((u32)gameState.money), animation3->unk34);
             return;
         }
         return;
@@ -2294,7 +2288,7 @@ void wshopDrawSpecialEntryPage(Task *task)
 void wshopDrawShipAccessorySlot(Task *task)
 {
     wshopItemDescriptor stats;
-    s16 item = lbl_8030B7F4.shipAccessories[task->animation->unk56];
+    s16 item = gameState.ship.accessories[task->animation->unk56];
     s16 position[2];
     Animation *animation;
     textSetColor(0xFF201008);
@@ -2330,7 +2324,7 @@ void wshopDrawShipAccessorySlot(Task *task)
 void drawShipWeaponSlot(Task *task)
 {
     wshopItemDescriptor stats;
-    s16 item = lbl_8030B7F4.shipWeapons[task->animation->unk56];
+    s16 item = gameState.ship.cannons[task->animation->unk56];
     s16 position[2];
     Animation *animation;
     textSetColor(0xFF201008);
@@ -4130,7 +4124,7 @@ void wshopDrawItemComparison(Task *task)
             unavailable = 1;
             break;
         default:
-            unavailable = lbl_8030B7F4.shipId == -1;
+            unavailable = gameState.ship.id == -1;
             break;
         }
         if (unavailable) {
@@ -4163,7 +4157,7 @@ void wshopDrawItemComparison(Task *task)
             unavailable = 1;
             break;
         default:
-            unavailable = lbl_8030B7F4.shipId == -1;
+            unavailable = gameState.ship.id == -1;
             break;
         }
         if (unavailable) {

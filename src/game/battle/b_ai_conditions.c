@@ -179,14 +179,14 @@ s32 fn_8008AE90(s32 actorSlot) {
 s32 fn_8008AEAC(s32 unusedActorSlot, Actor *actor) {
     s32 value = actor->unk80;
 
-    return ((s8) lbl_8030B7F4.leadCharacterLevel - value) >= 8;
+    return ((s8) gameState.characters[0].level - value) >= 8;
 }
 
 /* NON_MATCHING: fn_8008AEDC - pass 1: direct and local-field probes reschedule address/threshold setup around the signed halfword load; signed byte-minus-halfword and threshold reviewed. */
 s32 fn_8008AEDC(s32 unusedActorSlot, Actor *actor) {
     s32 value = actor->unk80;
 
-    return ((s8) lbl_8030B7F4.leadCharacterLevel - value) >= 4;
+    return ((s8) gameState.characters[0].level - value) >= 4;
 }
 
 s32 fn_8008AF0C(s32 actorSlot) {

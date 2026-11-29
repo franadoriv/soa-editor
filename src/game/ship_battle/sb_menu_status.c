@@ -4,6 +4,10 @@
 #include "game/ship_battle/sb_command_grid.h"
 #include "game/ship_battle/sb_command_list.h"
 #include "game/ship_battle/sb_command_ring.h"
+#include "game/system/game_state.h"
+/* The shared inventory entry counts with a signed byte; this file reads and writes the count as an
+ * unsigned one. */
+#define COUNT_BYTE(entry) (*(u8 *)&(entry).count)
 
 /* [V] These two pointer slots each occupy eight bytes in the reference.
  * Only the first word is accessed by this unit. */
@@ -27,7 +31,6 @@ extern MenuItemDefinition lbl_802D8A2C[], lbl_802C7C34[];
 extern MenuItemDefinition lbl_802D7E4C[];
 extern MenuActorDefinition lbl_802D6934[];
 extern const char *lbl_802F8698[][4];
-extern MenuSave lbl_8030B7F4;
 extern MenuSaveParameters lbl_8030B4D4;
 extern MenuAbilityDefinition lbl_802C4BF0[];
 extern MenuFeatureDefinition lbl_802D8E64[];
@@ -943,12 +946,12 @@ void menuCopyInventoryFromSnapshot(const MenuSnapshot *snapshot)
     s32 slotIndex;
     if (snapshot == 0) return;
     for (slotIndex = 0; slotIndex < 80; slotIndex++) {
-        lbl_8030B7F4.inventory[slotIndex].id = snapshot->inventory[slotIndex].id;
-        lbl_8030B7F4.inventory[slotIndex].quantity = snapshot->inventory[slotIndex].quantity;
+        gameState.inventory.groups.items[slotIndex].item = snapshot->inventory[slotIndex].id;
+        COUNT_BYTE(gameState.inventory.groups.items[slotIndex]) = snapshot->inventory[slotIndex].quantity;
     }
     for (slotIndex = 0; slotIndex < 30; slotIndex++) {
-        lbl_8030B7F4.special[slotIndex].id = snapshot->special[slotIndex].id;
-        lbl_8030B7F4.special[slotIndex].quantity = snapshot->special[slotIndex].quantity;
+        gameState.inventory.groups.shipItems[slotIndex].item = snapshot->special[slotIndex].id;
+        COUNT_BYTE(gameState.inventory.groups.shipItems[slotIndex]) = snapshot->special[slotIndex].quantity;
     }
 }
 
@@ -965,12 +968,12 @@ void menuCommitSnapshotToSave(void)
         for (partyIndex = 0; partyIndex < 4; partyIndex++, member++) {
             if (member != 0) {
                 characterId = member->character;
-                if (characterId >= 0 && characterId < 6) lbl_8030B7F4.characters[characterId].selected = member->selected;
+                if (characterId >= 0 && characterId < 6) gameState.characters[characterId].currentMp = member->selected;
             }
         }
     }
     if (&sbMenuSnapshot.actor != 0) {
-        savedShip = &lbl_8030B7F4.actor;
+        savedShip = &(*(struct MenuSaveActor *)&gameState.ship);
         if (savedShip->id < 0) savedShip = 0;
         if (savedShip != 0) savedShip->current = sbMenuSnapshot.actor.current;
     }
@@ -1083,7 +1086,7 @@ void sbMenuLoadPlayerShipStats(MenuActor *shipStats)
     const MenuSaveActor *savedShip;
     s32 entryIndex, crewId;
     if (shipStats == 0) return;
-    savedShip = &lbl_8030B7F4.actor;
+    savedShip = &(*(struct MenuSaveActor *)&gameState.ship);
     if (savedShip->id < 0) savedShip = 0;
     if (savedShip == 0) return;
     shipCrewBuildActiveRoster(crewRoster);
@@ -1136,16 +1139,16 @@ void sbMenuLoadSnapshotBase(MenuSnapshot *snapshot)
     s16 boundedResource;
     s32 slotIndex;
     if (snapshot == 0) return;
-    savedShip = &lbl_8030B7F4.actor;
+    savedShip = &(*(struct MenuSaveActor *)&gameState.ship);
     if (savedShip->id < 0) savedShip = 0;
     shipCrewBuildActiveRoster(crewRoster);
-    snapshot->party[0] = lbl_8030B7F4.party[0];
-    snapshot->party[1] = lbl_8030B7F4.party[1];
-    snapshot->party[2] = lbl_8030B7F4.party[2];
-    snapshot->party[3] = lbl_8030B7F4.party[3];
-    snapshot->number = lbl_8030B7F4.number;
+    snapshot->party[0] = gameState.party[0];
+    snapshot->party[1] = gameState.party[1];
+    snapshot->party[2] = gameState.party[2];
+    snapshot->party[3] = gameState.party[3];
+    snapshot->number = gameState.rankScore;
     snapshot->stat6 = lbl_8030B4D4.stat2D0;
-    snapshot->stat6 = (u32)(s32)snapshot->stat6 + (u32)fn_8021A9C4(savedShip, crewRoster, &lbl_8030B4D4, &lbl_8030B7F4);
+    snapshot->stat6 = (u32)(s32)snapshot->stat6 + (u32)fn_8021A9C4(savedShip, crewRoster, &lbl_8030B4D4, (const MenuSave *)(&gameState));
     boundedResource = 99;
     if (snapshot->stat6 < 99) boundedResource = snapshot->stat6;
     snapshot->stat6 = boundedResource;
@@ -1154,12 +1157,12 @@ void sbMenuLoadSnapshotBase(MenuSnapshot *snapshot)
     snapshot->statC = snapshot->stat8;
     snapshot->statA = 0;
     for (slotIndex = 0; slotIndex < 80; slotIndex++) {
-        snapshot->inventory[slotIndex].id = lbl_8030B7F4.inventory[slotIndex].id;
-        snapshot->inventory[slotIndex].quantity = lbl_8030B7F4.inventory[slotIndex].quantity;
+        snapshot->inventory[slotIndex].id = gameState.inventory.groups.items[slotIndex].item;
+        snapshot->inventory[slotIndex].quantity = COUNT_BYTE(gameState.inventory.groups.items[slotIndex]);
     }
     for (slotIndex = 0; slotIndex < 30; slotIndex++) {
-        snapshot->special[slotIndex].id = lbl_8030B7F4.special[slotIndex].id;
-        snapshot->special[slotIndex].quantity = lbl_8030B7F4.special[slotIndex].quantity;
+        snapshot->special[slotIndex].id = gameState.inventory.groups.shipItems[slotIndex].item;
+        snapshot->special[slotIndex].quantity = COUNT_BYTE(gameState.inventory.groups.shipItems[slotIndex]);
     }
 }
 
@@ -1169,8 +1172,8 @@ void menuPartyMemberLoadFromSave(MenuPartyMember *member, s32 partyIndex, s32 bo
     const MenuSaveCharacter *savedCharacter = 0;
     s32 characterId;
     if (member == 0 || partyIndex < 0 || partyIndex >= 4) return;
-    characterId = lbl_8030B7F4.party[partyIndex];
-    if (characterId >= 0) savedCharacter = &lbl_8030B7F4.characters[characterId];
+    characterId = gameState.party[partyIndex];
+    if (characterId >= 0) savedCharacter = (const MenuSaveCharacter *)(&gameState.characters[characterId]);
     member->character = characterId;
     if (savedCharacter != 0) {
         memCopy(member, savedCharacter, 11);
@@ -1200,7 +1203,7 @@ void menuRefreshPartySnapshot(void)
     s32 bonus = 0, partyIndex;
     sbMenuLoadSnapshotBase(&sbMenuSnapshot);
     if (sbMenuSnapshot.members != 0) {
-        savedShip = &lbl_8030B7F4.actor;
+        savedShip = &(*(struct MenuSaveActor *)&gameState.ship);
         if (savedShip->id < 0) savedShip = 0;
         if (savedShip != 0) {
             shipCrewBuildActiveRoster(crewRoster);
@@ -1222,7 +1225,7 @@ void sbMenuLoadBattleSnapshot(s32 enemyCount, const s32 *enemyDefinitionIds)
     if (enemyDefinitionIds == 0 || enemyCount > 4) return;
     sbMenuLoadSnapshotBase(&sbMenuSnapshot);
     if (sbMenuSnapshot.members != 0) {
-        savedShip = &lbl_8030B7F4.actor;
+        savedShip = &(*(struct MenuSaveActor *)&gameState.ship);
         if (savedShip->id < 0) savedShip = 0;
         if (savedShip != 0) {
             shipCrewBuildActiveRoster(crewRoster);

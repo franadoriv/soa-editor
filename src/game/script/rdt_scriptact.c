@@ -314,7 +314,7 @@ s32 scptCmdSetSystemVar(u16 flags, scptCommandRecord *record)
         } else if (lbl_8030CEA0.systemVariables[variableIndex] < 0) {
             lbl_8030CEA0.systemVariables[variableIndex] = 0;
         }
-        *(s16 *)(lbl_8030B7F4 + 0x348) = lbl_8030CEA0.systemVariables[variableIndex];
+        *(s16 *)(((u8 *)&gameState) + 0x348) = lbl_8030CEA0.systemVariables[variableIndex];
         playerCalcRank();
         break;
     case 0:
@@ -323,7 +323,7 @@ s32 scptCmdSetSystemVar(u16 flags, scptCommandRecord *record)
         } else if (lbl_8030CEA0.systemVariables[variableIndex] < 0) {
             lbl_8030CEA0.systemVariables[variableIndex] = 0;
         }
-        *(s32 *)(lbl_8030B7F4 + 0x34C) = lbl_8030CEA0.systemVariables[variableIndex];
+        *(s32 *)(((u8 *)&gameState) + 0x34C) = lbl_8030CEA0.systemVariables[variableIndex];
         break;
     }
     record->cursor = cursor;
@@ -513,15 +513,15 @@ f32 scptAnarize(scptWord **cursorRef)
                 tags[depth] = 0;
                 index = (*cursorRef)->word & 0xFFFFFF;
                 switch (index) {
-                case 0: values[depth++] = *(s32 *)(lbl_8030B7F4 + 0x34C); break;
-                case 1: values[depth++] = *(s16 *)(lbl_8030B7F4 + 0x348); break;
-                case 2: values[depth++] = *(s16 *)(lbl_8030B7F4 + 0x18); break;
-                case 3: values[depth++] = *(s16 *)(lbl_8030B7F4 + 0x74); break;
-                case 4: values[depth++] = *(s16 *)(lbl_8030B7F4 + 0xD0); break;
-                case 5: values[depth++] = *(s16 *)(lbl_8030B7F4 + 0x12C); break;
-                case 6: values[depth++] = *(s16 *)(lbl_8030B7F4 + 0x188); break;
-                case 7: values[depth++] = *(s16 *)(lbl_8030B7F4 + 0x1E4); break;
-                case 74: values[depth++] = *(s8 *)(lbl_8030B7F4 + 0xB); break;
+                case 0: values[depth++] = *(s32 *)(((u8 *)&gameState) + 0x34C); break;
+                case 1: values[depth++] = *(s16 *)(((u8 *)&gameState) + 0x348); break;
+                case 2: values[depth++] = *(s16 *)(((u8 *)&gameState) + 0x18); break;
+                case 3: values[depth++] = *(s16 *)(((u8 *)&gameState) + 0x74); break;
+                case 4: values[depth++] = *(s16 *)(((u8 *)&gameState) + 0xD0); break;
+                case 5: values[depth++] = *(s16 *)(((u8 *)&gameState) + 0x12C); break;
+                case 6: values[depth++] = *(s16 *)(((u8 *)&gameState) + 0x188); break;
+                case 7: values[depth++] = *(s16 *)(((u8 *)&gameState) + 0x1E4); break;
+                case 74: values[depth++] = *(s8 *)(((u8 *)&gameState) + 0xB); break;
                 case 24: case 25: case 26: case 27: case 28:
                 case 29: case 30: case 31: case 32:
                     values[depth++] = *(f32 *)((u8 *)&lbl_8030CEA0 + 0x1544 + index * 4);
@@ -659,7 +659,7 @@ s32 scptUnload(void)
     lbl_8030CEA0.requestSerial = 0;
     lbl_8030CEA0.activeRecordCount = 0;
     SCPT_FREE(lbl_8030CEA0.records);
-    lbl_8030CEA0.systemVariables[1] = *(s16 *)(lbl_8030B7F4 + 0x348);
+    lbl_8030CEA0.systemVariables[1] = *(s16 *)(((u8 *)&gameState) + 0x348);
     if (lbl_80347474 != 0) {
         lbl_8030CEA0.systemVariables[10] = 0xFFFF;
         lbl_8030CEA0.systemVariables[35] = 0xFFFE;

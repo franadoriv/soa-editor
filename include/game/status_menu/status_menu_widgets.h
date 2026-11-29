@@ -2,6 +2,7 @@
 #define GAME_STATUS_MENU_STATUS_MENU_WIDGETS_H
 
 #include "game/task.h"
+#include "game/system/character_record.h"
 
 /* [V] Access widths, allocation sizes and strides checked against the entire
  * 80194F88-8019AE84 reference. [I] Original declarations are unknown. */
@@ -46,11 +47,8 @@ typedef struct StatusMenuListRow {
 typedef struct StatusMenuListQuery {
     s32 unk0,unk4; u8 unk8; s8 unk9,unkA; u8 unkB[5]; StatusMenuListRow unk10[6];
 } StatusMenuListQuery;
-typedef struct StatusMenuCharacterView {
-    u8 unk0[0xF]; s8 unkF; s16 unk10,unk12,unk14; u8 unk16[0x46];
-} StatusMenuCharacterView;
 typedef union StatusMenuPlayerView {
-    StatusMenuCharacterView entries[8];
+    CharacterRecord entries[8];
     struct { u8 unk0[0x328]; s8 party[8]; u8 unk330[0x1C]; s32 money; u8 unk350[0x1218]; u8 ship[0x2C]; } fields;
 } StatusMenuPlayerView;
 typedef struct StatusMenuDerivedStatsView {
@@ -69,7 +67,7 @@ typedef struct StatusMenuCharacterConfigView { u8 unk0[3],characterIndex; } Stat
 typedef struct StatusMenuDrawState { u32 controlFlags,attributeAndMask,attributeOrMask,materialR,materialG,materialB,materialA,sourceBlend,destinationBlend; } StatusMenuDrawState;
 
 /* Keep the caller's original zero-pool reference throughout initialization. */
-#define UNK_80194F88_INITIALIZE_POOL(w,x,y,flag,scale,zero) do { \
+#define STATUS_MENU_WIDGETS_INITIALIZE_POOL(w,x,y,flag,scale,zero) do { \
     (w)->unk8.unkC=(x); (w)->unk8.unk10=(y); \
     (w)->unk8.unk4=(x); (w)->unk8.unk8=(y); \
     (w)->unk8.unk24=(zero); (w)->unk8.unk28=(zero); \
@@ -88,7 +86,6 @@ typedef char StatusMenuSpriteLayoutSize[sizeof(StatusMenuSpriteLayout)==0x48?1:-
 typedef char StatusMenuStateSize[sizeof(StatusMenuState)==0x78?1:-1];
 typedef char StatusMenuContextSize[sizeof(StatusMenuContext)==0x35C?1:-1];
 typedef char StatusMenuListQuerySize[sizeof(StatusMenuListQuery)==0x88?1:-1];
-typedef char StatusMenuCharacterViewSize[sizeof(StatusMenuCharacterView)==0x5C?1:-1];
 typedef char StatusMenuItemIconViewSize[sizeof(StatusMenuItemIconView)==0x24?1:-1];
 typedef char StatusMenuItemDetailSize[sizeof(StatusMenuItemDetail)==0x2C?1:-1];
 typedef char StatusMenuLabelConfigSize[sizeof(StatusMenuLabelConfig)==0x1C?1:-1];

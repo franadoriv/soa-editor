@@ -23,10 +23,6 @@ typedef struct statusMenuCharacterDataView {
     u8 unk16[4]; s16 maximumHp,unk1C,unk1E; u8 unk20[4]; s32 experience;
     u8 unk28[0xC]; s8 skillLevel0,skillLevel1,skillLevel2,skillLevel3,skillLevel4,skillLevel5; u8 unk3A[0x22];
 } statusMenuCharacterDataView;
-typedef union statusMenuPlayerDataView {
-    statusMenuCharacterDataView entries[8];
-    struct { u8 unk0[0x328]; s8 roster[8]; u8 unk330[0x18]; s16 rankScore; } fields;
-} statusMenuPlayerDataView;
 typedef struct statusMenuCharacterStatsView {
     u8 unk0[0x48]; s16 baseStat0,baseStat1,baseStat2,baseStat3,baseStat4,battleStat0,battleStat1,battleStat2,battleStat3,battleStat4;
     u8 unk5C[0x1C];

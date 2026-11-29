@@ -2,6 +2,7 @@
 #include "game/memory.h"
 #include "game/file.h"
 #include "game/system/mem_string.h"
+#include "game/system/game_state.h"
 
 /* [V] Byte offsets below are the reference's actual load/store widths.
  * Detached save/game state remains owned by the existing assembly units. */
@@ -13,7 +14,7 @@
 #define PTR_AT(p, n) (*(u8 **)((u8 *)(p) + (n)))
 
 extern u8 lbl_803080F8[], lbl_80308178[], lbl_80308198[], lbl_803081A4[];
-extern u8 lbl_803081CC[], lbl_8030B7F4[], lbl_80311AC0[], lbl_8030A794[];
+extern u8 lbl_803081CC[], lbl_80311AC0[], lbl_8030A794[];
 extern u8 lbl_8030A77C[], lbl_8030A764[], lbl_80310B3C[], lbl_80310A1C[];
 extern u8 lbl_802C4860[], lbl_802D6740[], __TPLResCache[];
 extern s32 lbl_803474B0[2], lbl_803475D0, lbl_803475D4;
@@ -708,22 +709,22 @@ void memdrvApplyLoadedSaveData(u8 *data)
     u8 *namePointers[2];
     s32 partyIndex;
     mainSetPlayTimeSeconds(U32_AT(data, 0x31EC));
-    memCopy(lbl_8030B7F4, data + 0x10, 0x16A0);
+    memCopy(((u8 *)&gameState), data + 0x10, 0x16A0);
     U32_AT(lbl_80311AC0, 4) = U32_AT(data, 0x16B0);
     U32_AT(lbl_80311AC0, 0) = U32_AT(data, 0x16B0);
     lbl_80311AC0[8] = data[0x16B4];
     namePointers[0] = lbl_802C4860;
-    namePointers[1] = lbl_8030B7F4;
+    namePointers[1] = ((u8 *)&gameState);
     for (partyIndex = 0; partyIndex < 6; partyIndex++, namePointers[0] += 0x98, namePointers[1] += 0x5C) {
         strcpy((char *)namePointers[1], (char *)namePointers[0]);
     }
     {
-        s8 *state = (s8 *)lbl_8030B7F4;
+        s8 *state = (s8 *)((u8 *)&gameState);
         if (state[0x1568] >= 0) {
             strcpy((char *)state + 0x156A, (char *)lbl_802D6740 + state[0x1568] * 0x64);
         }
     }
-    strcpy((char *)lbl_8030B7F4 + 0x331, memdrvDefaultCompanionName);
+    strcpy((char *)((u8 *)&gameState) + 0x331, memdrvDefaultCompanionName);
     F32_AT(lbl_8030A794, 0x38) = F32_AT(data, 0x16E8);
     F32_AT(lbl_8030A794, 0x3C) = F32_AT(data, 0x16EC);
     F32_AT(lbl_8030A794, 0x40) = F32_AT(data, 0x16F0);
@@ -765,7 +766,7 @@ u8 *memdrvBuildSaveData(void)
     u8 *data = fn_801E1A74(1, 0x3200);
     memCopy(data, memdrvSaveDataSignature, 0x10);
     S16_AT(data, 0x31EA) = (s8)lbl_80310A1C[0x32];
-    memCopy(data + 0x10, lbl_8030B7F4, 0x16A0);
+    memCopy(data + 0x10, ((u8 *)&gameState), 0x16A0);
     U32_AT(data, 0x16B0) = U32_AT(lbl_80311AC0, 4);
     data[0x16B4] = lbl_80311AC0[8];
     F32_AT(data, 0x16E8) = F32_AT(lbl_8030A794, 0x38);

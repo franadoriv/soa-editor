@@ -6,12 +6,12 @@ extern const char lbl_802B0E14[];
 /* [V] The full-table path in fldAddFishPickupPopup writes the last word of the
  * preceding 0x20-byte object (symbols.txt and stwx at 8009D258).
  * [I] The other bytes and the original object's type are unknown. */
-typedef struct Unk_8009CFD8_PrecedingState {
+typedef struct fldFishPopupPrecedingState {
     u8 unk0[0x1C];
     s32 unk1C;
-} Unk_8009CFD8_PrecedingState;
+} fldFishPopupPrecedingState;
 
-extern Unk_8009CFD8_PrecedingState battleTransitionCamera;
+extern fldFishPopupPrecedingState battleTransitionCamera;
 
 extern s32 findEntryIndex(const void *base, const void *key, s32 count, s32 size);
 extern void fldDrawFishPickupPopup(s32 textureId, s32 alpha, s32 pickupCount, s32 shadowAlpha,

@@ -9,7 +9,7 @@ extern void bChangeActorActionState(s16, s32);
 extern void bPartyActorAcquireResumeTarget(UnkTask *);
 extern s32 bIsPresentationWorkIdle(void);
 extern void bUpdateLowHpFlag(s16);
-extern s32 characterHasLearnedSkill(bPartyAbilityLearnedSkillsView *, s8);
+extern s32 characterHasLearnedSkill(CharacterRecord *, s8);
 extern s32 bFindNearestActor(s32, s32);
 extern s32 bFindNearestReachableTarget(s32, s32);
 extern s32 battleIsSlotActive(s32);

@@ -13,10 +13,6 @@ typedef struct bEscapeActorStatsView {
 typedef struct bEscapeCharacterRecordView {
     u8 unk0[0xB]; s8 level; u8 unkC[0x50];
 } bEscapeCharacterRecordView;
-typedef union bEscapePlayerStateView {
-    bEscapeCharacterRecordView characters[9];
-    struct { u8 unk0[0x328]; s8 partyMembers[4]; } slots;
-} bEscapePlayerStateView;
 typedef struct bEscapeEncounterStateView {
     u8 escapeDifficulty, unk1; s8 partyEscapeChanceOverride, enemyEscapeChanceOverride;
 } bEscapeEncounterStateView;

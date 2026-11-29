@@ -1,5 +1,6 @@
 #include "game/status_menu/status_menu_detail_widgets.h"
 #include "game/memory.h"
+#include "game/system/game_state.h"
 
 typedef struct statusMenuViewerContext {
     u8 header[0x10]; statusMenuWidgetTaskView *tasks[185]; u8 reserved[8]; s32 command;
@@ -28,7 +29,6 @@ typedef char statusMenuTextureChunkViewSize[sizeof(statusMenuTextureChunkView) =
 extern statusMenuViewerContext lbl_80306F88;
 extern statusMenuEquipmentItemCache lbl_803072E8[];
 extern statusMenuCursorSelections lbl_80307638;
-extern StatusMenuCharacterView lbl_8030B7F4[];
 extern u8 lbl_80310A1C[];
 extern u32 lbl_80310B3C[];
 extern struct statusMenuButtonPressView { u32 reserved[2], pressed; } *lbl_80311A60[];
@@ -1251,7 +1251,7 @@ void drawEquipmentStatsPanel(statusMenuWidgetView *widget) {
                 equipmentIcon = spriteImageArchiveGetImage(lbl_803470F0, 0x2B);
                 break;
             }
-            if (lbl_8030B7F4[equippedCharacterIndex].unk10 == (s32) detail->itemCache->itemId) {
+            if (gameState.characters[equippedCharacterIndex].weaponId == (s32) detail->itemCache->itemId) {
                 personTintSprite((s32) (s8) equippedCharacterIndex, equipmentIcon);
             } else {
                 equipmentIcon->unk4->unk14 = -1;
@@ -1266,9 +1266,9 @@ void drawEquipmentStatsPanel(statusMenuWidgetView *widget) {
         }
         break;
     case 5:                                         /* switch 1 */
-        statusMenuLoadItemDetailCache(5, lbl_8030B7F4[2].unk10, 1);
+        statusMenuLoadItemDetailCache(5, gameState.characters[2].weaponId, 1);
         equipmentIcon = spriteImageArchiveGetImage(lbl_803470F0, 0x2D);
-        if ((s16) lbl_8030B7F4[2].unk10 == (s32) detail->itemCache->itemId) {
+        if ((s16) gameState.characters[2].weaponId == (s32) detail->itemCache->itemId) {
             personTintSprite(2, equipmentIcon);
         } else {
             equipmentIcon->unk4->unk14 = -1;
@@ -1353,7 +1353,7 @@ void statusMenuDrawEquipmentCharacterAvailability(statusMenuWidgetView *widget) 
     u32 temp_r6;
     u32 temp_r6_2;
     u32 flagId;
-    StatusMenuCharacterView *character;
+    CharacterRecord *character;
     u8 weaponElement;
     statusMenuImageView *elementOverlay;
     statusMenuEquipmentDetailConfig *detail;
@@ -1370,7 +1370,7 @@ void statusMenuDrawEquipmentCharacterAvailability(statusMenuWidgetView *widget) 
     for (flagId = 0x402; flagId < 0x408; ++flagId) {
         if (flag85C00(flagId)) recruitedMask |= 1U << (flagId - 0x402);
     }
-    character = lbl_8030B7F4;
+    character = ((CharacterRecord *)&gameState);
     characterIndex = 0;
     iconX = panelX + 0x16;
     iconY = panelY + 0xC;
@@ -1402,7 +1402,7 @@ void statusMenuDrawEquipmentCharacterAvailability(statusMenuWidgetView *widget) 
                 characterIcon = spriteImageArchiveGetImage(lbl_803470F0, 0x4D);
                 break;
             }
-            weaponElement = character->unkF;
+            weaponElement = character->weaponElement;
             elementOverlay = spriteImageArchiveGetImage(lbl_803470F0, 0x4E);
             switch ((s8) weaponElement) {                 /* switch 2; irregular */
             case 0:                                 /* switch 2 */

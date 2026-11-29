@@ -3,6 +3,9 @@
 //! A port of `tools/assets/script.py`; the format and its evidence are in docs/scripts.md. Both
 //! implementations must give the same corpus totals (`soa-editor --check` and the explorer's `scripts`).
 
+pub mod lua;
+pub mod lua_compile;
+pub mod messages;
 pub mod ops;
 pub mod text;
 pub mod view;
@@ -153,7 +156,8 @@ pub struct Instr {
     pub operands: Vec<Operand>,
 }
 
-fn grammar(op: usize) -> Vec<&'static str> {
+/// The operand tokens of an opcode, with `En` expanded to `n` times `E`.
+pub(crate) fn grammar(op: usize) -> Vec<&'static str> {
     let mut out = Vec::new();
     for t in OPS[op].grammar.split_whitespace() {
         let n = &t[1..];

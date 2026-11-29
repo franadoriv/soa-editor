@@ -1,4 +1,5 @@
 #include "game/status_menu/status_menu_inventory_selection.h"
+#include "game/system/game_state.h"
 
 #pragma dont_inline on
 
@@ -11,7 +12,6 @@ typedef worldMapSpriteImageView Sprite;
 
 extern Context lbl_80306F88;
 extern Menu lbl_80307638[22];
-extern statusMenuEquipmentPlayerView lbl_8030B7F4;
 extern UnkTask *lbl_8034710C;
 extern void *lbl_80347154;
 extern s32 lbl_80347110;
@@ -36,7 +36,7 @@ extern void mapEnqueueDrawRequest(Sprite *,s32,f32,f32,f32);
 #define M (*(Menu **)lbl_8034710C->unk24)
 #define W(index) ((Widget *)C.widgetTasks[index]->unk24)
 #define A(index) (&W(index)->transform.animation)
-#define ACTOR (lbl_8030B7F4.fields.partyRoster[S[1].selectionIndex])
+#define ACTOR (gameState.party[S[1].selectionIndex])
 #define INPUT(code) inputGetButtonPressWithRepeat(lbl_80347154,code)
 #define MOVE(animation,mode,x,y,delay) do { \
     menuAnimSetMoveTarget(animation,6,mode,x,y); animSetStateAndDelay(animation,15,delay); \
@@ -115,7 +115,7 @@ void statusMenuDrawInventoryNavigationArrows(void)
         }
         break;
     case 1:
-        if(statusMenuGetListPageCount(lbl_8030B7F4.fields.partyRoster[menuStates[1].selectionIndex],(s8)menu->categoryIndex,0,(s8)menu->pageIndex)>1) {
+        if(statusMenuGetListPageCount(gameState.party[menuStates[1].selectionIndex],(s8)menu->categoryIndex,0,(s8)menu->pageIndex)>1) {
             sprite=spriteImageArchiveGetImage(lbl_803470F0,98);
             sprite->positionX=24.0f+listHeader->transform.position.x;
             sprite->positionY=156.0f+listHeader->transform.position.y;
@@ -134,7 +134,7 @@ s32 statusMenuHandleInventorySelectionInput(void)
 {
     Result result;
     Menu *menuStates=S;
-    s8 *party=lbl_8030B7F4.fields.partyRoster;
+    s8 *party=gameState.party;
     Menu *menu=M;
     s32 characterIndex=party[menuStates[1].selectionIndex];
     s32 entryCount=statusMenuCountListPageEntries(characterIndex,(s8)menu->categoryIndex,0,(s8)menu->pageIndex);

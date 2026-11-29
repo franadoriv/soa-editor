@@ -83,7 +83,7 @@ void vecRotatedUpOffset(vec3f *out, const vecAngles3 *angles, s32 roll, f32 dist
 }
 
 /* [V] The roll paths leave the external x/y degeneracy flags alone. */
-#define UNK_801DCDC0_ROLL(value, vector) \
+#define MATH3D_ROLL(value, vector) \
     if (vecZero[0] != (vector).x || vecZero[0] != (vector).y) { \
         f32 angle = (f32)atan2((vector).x, (vector).y); \
         (value) = (s32)(vecRadiansToAngleScale[0] * angle); \
@@ -104,7 +104,7 @@ u32 vecGetRollFromAngles(const vec3f *up, const vecAngles3 *angles)
     njRotateX(&matrix, -angles->x);
     njRotateY(&matrix, -angles->y);
     njCalcVector(&matrix, up, &localUp);
-    UNK_801DCDC0_ROLL(roll, localUp);
+    MATH3D_ROLL(roll, localUp);
     return roll;
 }
 
@@ -119,7 +119,7 @@ u32 vecGetRollAroundDirection(const vec3f *up, const vec3f *direction)
     njRotateX(&matrix, -angles.x);
     njRotateY(&matrix, -angles.y);
     njCalcVector(&matrix, up, &localUp);
-    UNK_801DCDC0_ROLL(roll, localUp);
+    MATH3D_ROLL(roll, localUp);
     return roll;
 }
 
@@ -133,7 +133,7 @@ void vecAnglesFromForwardUp(vecAngles3 *out, const vec3f *forward, const vec3f *
     njRotateX(&matrix, -out->x);
     njRotateY(&matrix, -out->y);
     njCalcVector(&matrix, up, &localUp);
-    UNK_801DCDC0_ROLL(roll, localUp);
+    MATH3D_ROLL(roll, localUp);
     out->z = roll;
 }
 
@@ -152,7 +152,7 @@ void vecAnglesFromBackwardUp(vecAngles3 *out, const vec3f *backward, const vec3f
     njRotateX(&matrix, -out->x);
     njRotateY(&matrix, -out->y);
     njCalcVector(&matrix, up, &localUp);
-    UNK_801DCDC0_ROLL(roll, localUp);
+    MATH3D_ROLL(roll, localUp);
     out->z = roll;
 }
 

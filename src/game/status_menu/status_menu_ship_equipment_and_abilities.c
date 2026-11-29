@@ -1,4 +1,5 @@
 #include "game/status_menu/status_menu_ship_equipment_and_abilities.h"
+#include "game/system/game_state.h"
 
 #pragma dont_inline on
 
@@ -11,7 +12,6 @@ typedef StatusMenuUpgradeCounterConfig Command;
 
 extern StatusMenuEquipmentAbilityContext lbl_80306F88;
 extern Menu lbl_80307638[22];
-extern StatusMenuAbilityPlayerView lbl_8030B7F4;
 extern UnkTask *lbl_8034710C;
 extern s32 lbl_80347110,lbl_80347154;
 extern void *lbl_803470F0;
@@ -484,7 +484,7 @@ void statusMenuShowShipEquipmentCategoryWidgets(void)
     }
 }
 
-#define ACTOR (lbl_8030B7F4.fields.party[S[1].unk4])
+#define ACTOR (gameState.party[S[1].unk4])
 /* The two labels are slices of external original text, not copied text. */
 #define PROMPT_VALUES() do { \
     Command *command; Result promptResult; s8 cost; \
@@ -582,7 +582,7 @@ s32 statusMenuHandleAbilityUpgradeInput(void)
             else {
                 RESULT(&result,ACTOR,0,0); inventorySpendAbilityUpgradeItems(result.unlockCost);
                 RESULT(&result,ACTOR,0,0);
-                person=&lbl_8030B7F4.characters[characterIndex];
+                person=(StatusMenuAbilityCharacterView *)(&gameState.characters[characterIndex]);
                 /* lha + extsb, then sth: retain exactly the low halfword. */
                 person->tier=(s16)(u16)((s32)person->tier+result.unlockCost);
                 command=(Command *)W(106)->config;

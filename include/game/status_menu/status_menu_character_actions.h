@@ -29,10 +29,6 @@ typedef struct statusMenuPartyCharacterView {
     char name[0xB]; s8 level; u8 unkC; s8 currentMp,maxMp,element; u8 unk10[8];
     s16 currentHp,maxHp; u8 unk1C[0x40];
 } statusMenuPartyCharacterView;
-typedef union statusMenuPartyPlayerView {
-    statusMenuPartyCharacterView entries[8];
-    struct { u8 unk0[0x328]; s8 party[8]; } fields;
-} statusMenuPartyPlayerView;
 typedef struct statusMenuPartyMemberConfig {
     f32 unk0; u8 unk4; s8 characterId; u8 unk6[2]; statusMenuPartyCharacterView *character;
     s8 level; u8 unkD[3]; s32 currentHp,maxHp,currentMp,maxMp;

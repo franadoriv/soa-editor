@@ -1,9 +1,10 @@
 #include "game/battle/battle_setup.h"
+#include "game/system/game_state.h"
 
 typedef battleActorStats Actor;
 typedef battleCharacterBase Base;
 typedef battleEnemyTemplate Template;
-typedef battleCharacterRecord Record;
+typedef CharacterRecord Record;
 typedef battleCharacterProperties Property;
 typedef battleEncounterFile File;
 typedef battleEncounterState State;
@@ -13,7 +14,6 @@ typedef battleInventoryEntry Item;
  * span to this early text group fails the verified original link order. */
 extern Actor *lbl_80309DE4[12];
 extern s16 lbl_80309DCC[12], lbl_803097F0[];
-extern battlePlayerStateView lbl_8030B7F4;
 extern battlePartyProperties lbl_8030B4D4;
 extern Base lbl_802C4860[];
 extern battleWeaponStats lbl_802C5790[];
@@ -60,9 +60,9 @@ static inline s32 equipment_bonus(s32 slot, s32 effectKind)
 /* NON_MATCHING: equipRecalcCharacterStats - register/frame allocation and pure-load scheduling. */
 void equipRecalcCharacterStats(s32 slot)
 {
-    s32 characterId = lbl_8030B7F4.partyMembers[slot];
+    s32 characterId = gameState.party[slot];
     Actor *actor = lbl_80309DE4[slot];
-    Record *record = &lbl_8030B7F4.characters[characterId];
+    Record *record = &gameState.characters[characterId];
     Base *base = &lbl_802C4860[characterId];
     s32 statIndex, total;
     s8 value;
@@ -117,7 +117,7 @@ void equipRecalcCharacterStats(s32 slot)
         actor->baseEffectMultipliers[statIndex] = total; actor->effectMultipliers[statIndex] = total + actor->effectMultiplierChanges[statIndex];
     }
     for (statIndex = 0; statIndex < 5; statIndex++) {
-        total = record->primaryStats[statIndex] + equipment_bonus(slot, statIndex);
+        total = record->stats[statIndex] + equipment_bonus(slot, statIndex);
         total += effectGetValueForKind(&lbl_802C5790[(u8)lbl_80309DE4[slot]->weaponId].effect, statIndex);
         actor->basePrimaryStats[statIndex] = total; actor->primaryStats[statIndex] = total + actor->primaryStatChanges[statIndex];
         if (actor->primaryStats[statIndex] > 999) actor->primaryStats[statIndex] = 999;
@@ -185,7 +185,7 @@ void battleInitEnemyActor(Actor *actor, Template *enemyTemplate)
 void battleInitPartyActor(s8 characterId, Actor *actor)
 {
     Property *properties = &lbl_8030B4D4.characters[characterId];
-    Record *record = &lbl_8030B7F4.characters[characterId];
+    Record *record = &gameState.characters[characterId];
     Base *base = &lbl_802C4860[characterId];
     s32 statIndex;
     char gridWidth;
@@ -202,12 +202,12 @@ void battleInitPartyActor(s8 characterId, Actor *actor)
     COPY_STAT(actor, properties->combatStats, baseCombatStats, combatStats, combatStatChanges, 6);
     gridHeight = base->gridHeight; gridWidth = base->gridWidth; actor->gridWidth = gridWidth;
     traitFlags = base->traitFlags; actor->gridHeight = gridHeight; scale = base->unk30; actor->traitFlags = traitFlags;
-    actor->unkB4 = record->unk20; actor->weaponId = record->weaponId;
+    actor->unkB4 = record->stat20; actor->weaponId = record->weaponId;
     actor->statusFlags = properties->equipmentStatusFlags; actor->equipmentStatusFlags = properties->equipmentStatusFlags;
     actor->unk10A = properties->unkA; actor->unk10C = properties->unkC; actor->unkB0 = scale;
     actor->currentMp = record->currentMp; actor->maximumMp = record->maximumMp; actor->weaponElement = record->weaponElement;
     actor->armorId = record->armorId; actor->accessoryId = record->accessoryId;
-    actor->unk106 = record->unkC; actor->unk108 = record->unk22; actor->definition = base;
+    actor->unk106 = record->unkC; actor->unk108 = record->stat22; actor->definition = base;
 }
 #undef COPY_STAT
 
@@ -236,11 +236,11 @@ void battleSetupEncounter(void)
     lbl_80347390->maximumSpirit = lbl_8030B4D4.maximumSpirit;
     slotOrEncounterId = 0; do { lbl_80347390->unkE[slotOrEncounterId][0] = -1; lbl_80347390->unkE[slotOrEncounterId][1] = -1; } while (++slotOrEncounterId < 8);
     lbl_80347390->unk30 = 0; lbl_80347390->unk34 = 0;
-    lbl_80347390->unkC = lbl_8030B7F4.unk350;
-    memCopy(lbl_80347390->consumableItems, lbl_8030B7F4.consumableItems, 0x140);
+    lbl_80347390->unkC = gameState.defeatedEnemyCount;
+    memCopy(lbl_80347390->consumableItems, gameState.inventory.groups.items, 0x140);
     lbl_80347384 = fn_801E1C7C(0x26); fn_802AC730(lbl_80347384, 0xFF, 0x26);
     for (slotOrEncounterId = 0; slotOrEncounterId <= 3; slotOrEncounterId++) {
-        actorId = lbl_8030B7F4.partyMembers[slotOrEncounterId];
+        actorId = gameState.party[slotOrEncounterId];
         if (actorId != -1) {
             lbl_80309DE4[slotOrEncounterId] = fn_801E1A74(1, 0x114);
             battleInitPartyActor(actorId, lbl_80309DE4[slotOrEncounterId]); lbl_80347384->slots[slotOrEncounterId].actorId = actorId;
@@ -253,11 +253,11 @@ void battleSetupEncounter(void)
     slotOrEncounterId = lbl_803097F0[0];
     if (slotOrEncounterId != -1) {
         switch (slotOrEncounterId) {
-        case 45: actorId = lbl_8030B7F4.partyMembers[3]; if (actorId == 4) slotOrEncounterId = 46; else if (actorId == 5) slotOrEncounterId = 47; break;
-        case 29: actorId = lbl_8030B7F4.partyMembers[3]; if (actorId == 4) slotOrEncounterId = 48; else if (actorId == 5) slotOrEncounterId = 51; break;
-        case 30: actorId = lbl_8030B7F4.partyMembers[3]; if (actorId == 4) slotOrEncounterId = 49; else if (actorId == 5) { slotOrEncounterId = 52; lbl_803097F0[0] = 51; } break;
-        case 31: actorId = lbl_8030B7F4.partyMembers[3]; if (actorId == 4) slotOrEncounterId = 50; else if (actorId == 5) slotOrEncounterId = 53; break;
-        case 69: actorId = lbl_8030B7F4.partyMembers[3]; if (actorId == 4) slotOrEncounterId = 70; else if (actorId == 5) slotOrEncounterId = 71; break;
+        case 45: actorId = gameState.party[3]; if (actorId == 4) slotOrEncounterId = 46; else if (actorId == 5) slotOrEncounterId = 47; break;
+        case 29: actorId = gameState.party[3]; if (actorId == 4) slotOrEncounterId = 48; else if (actorId == 5) slotOrEncounterId = 51; break;
+        case 30: actorId = gameState.party[3]; if (actorId == 4) slotOrEncounterId = 49; else if (actorId == 5) { slotOrEncounterId = 52; lbl_803097F0[0] = 51; } break;
+        case 31: actorId = gameState.party[3]; if (actorId == 4) slotOrEncounterId = 50; else if (actorId == 5) slotOrEncounterId = 53; break;
+        case 69: actorId = gameState.party[3]; if (actorId == 4) slotOrEncounterId = 70; else if (actorId == 5) slotOrEncounterId = 71; break;
         }
         lbl_803097F0[0] = slotOrEncounterId;
         if (lbl_80347370 == 0) { if (lbl_803474A8 == 1) battleCreateMusicTask(1); else battleCreateMusicTask(0); }

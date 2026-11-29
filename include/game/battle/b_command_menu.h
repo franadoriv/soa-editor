@@ -2,6 +2,7 @@
 #define GAME_BATTLE_B_COMMAND_MENU_H
 
 #include "game/task.h"
+#include "game/system/character_record.h"
 
 /* [V] Widths and strides checked against all four GEAE8P bodies.
  * [I] These partial views do not recover historical type or field names. */
@@ -24,21 +25,7 @@ typedef struct bCommandMenuActorView {
     s8 currentMp, maximumMp, weaponElement;
 } bCommandMenuActorView;
 
-typedef struct bCommandMenuCharacterView {
-    u8 unk0[0xB];
-    s8 level;
-    u8 unkC[0x50];
-} bCommandMenuCharacterView;
 
-typedef union bCommandMenuPlayerStateView {
-    bCommandMenuCharacterView characters[6];
-    struct {
-        u8 unk0[0x328];
-        s8 partyMembers[4];
-        u8 unk32C[0x1C];
-        s16 rankScore;
-    } state;
-} bCommandMenuPlayerStateView;
 
 typedef struct bCommandMenuEncounterView {
     u8 unk0[5];
@@ -94,7 +81,6 @@ typedef struct bCommandMenuTaskView {
 } bCommandMenuTaskView;
 
 typedef char bCommandMenuActionViewSizeCheck[sizeof(bCommandMenuActionView) == 0x20 ? 1 : -1];
-typedef char bCommandMenuCharacterViewSizeCheck[sizeof(bCommandMenuCharacterView) == 0x5C ? 1 : -1];
 typedef char bCommandMenuInputViewSizeCheck[sizeof(bCommandMenuInputView) == 0x24 ? 1 : -1];
 typedef char bCommandMenuItemViewSizeCheck[sizeof(bCommandMenuItemView) == 0x24 ? 1 : -1];
 typedef char bCommandMenuStatusRowSizeCheck[sizeof(bCommandMenuStatusRow) == 0xE ? 1 : -1];

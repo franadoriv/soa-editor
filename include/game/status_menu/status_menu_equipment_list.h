@@ -9,10 +9,6 @@ typedef struct statusMenuEquipmentCharacterView {
     u8 unk0[0xF]; s8 weaponElement; s16 weaponId,armorId,accessoryId; u8 unk16[0x46];
 } statusMenuEquipmentCharacterView;
 
-typedef union statusMenuEquipmentPlayerView {
-    statusMenuEquipmentCharacterView entries[8];
-    struct { u8 unk0[0x328]; s8 partyRoster[8]; } fields;
-} statusMenuEquipmentPlayerView;
 
 /* [V] The arrow routine reads the float immediately after the shared prefix. */
 typedef struct statusMenuEquipmentContextView {
@@ -36,7 +32,6 @@ typedef struct statusMenuEquipmentDisplayListConfig {
 
 #ifdef __MWERKS__
 typedef char statusMenuEquipmentCharacterViewSize[sizeof(statusMenuEquipmentCharacterView)==0x5C?1:-1];
-typedef char statusMenuEquipmentPlayerViewSize[sizeof(statusMenuEquipmentPlayerView)==0x330?1:-1];
 typedef char statusMenuEquipmentContextViewSize[sizeof(statusMenuEquipmentContextView)==0x35C?1:-1];
 typedef char statusMenuEquipmentElementSelectorConfigSize[sizeof(statusMenuEquipmentElementSelectorConfig)==8?1:-1];
 typedef char statusMenuEquipmentDisplayRowSize[sizeof(statusMenuEquipmentDisplayRow)==0x10?1:-1];

@@ -79,13 +79,13 @@ typedef struct cameraGridAngleOffset {
 
 /* [V] C8 is read with lfs, not lfd: its first word is float 15.0.
  * Its complete eight-byte object is double 16777216.0 on big-endian GEAE8P. */
-typedef union Unk800C5530Literal {
+typedef union F64SinglesLiteral {
     f64 value;
     struct {
         f32 first;
         f32 second;
     } singles;
-} Unk800C5530Literal;
+} F64SinglesLiteral;
 
 s32 cameraStepGridViewIndex(s32 gridIndex, u32 buttons);
 void cameraUpdateGridViewMode(cameraGridState *camera);

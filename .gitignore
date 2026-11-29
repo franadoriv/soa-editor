@@ -22,6 +22,9 @@
 /extracted/
 /asm/
 
+# The editor's mod projects: scripts taken from the disc hold the game's text
+/mods/
+
 # Build output
 /build/
 

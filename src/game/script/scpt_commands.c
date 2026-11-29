@@ -5,7 +5,7 @@
 extern f32 scptAnarize(scptHandlerWord **);
 extern UnkTask *mldLookupTaskById(u32);
 extern void debugPrintf(const char *, ...);
-extern s32 characterHasLearnedSkill(scptPartyMemberView *, s8);
+extern s32 characterHasLearnedSkill(CharacterRecord *, s8);
 extern s8 inventoryGetItemCount(s16);
 extern void actorAttachToTargetNode(scptActorWork *, u32, u32, f32 *, s32 *);
 extern void skyMapConvert(u32);
@@ -129,11 +129,11 @@ s32 scptCmdPartySkillFlag(s32 flags, scptHandlerRecord *record)
         if (memberIndex == 6) {
             *flagWord &= ~flagMask;
             for (formationIndex = 0; formationIndex < 4; formationIndex++) {
-                if (characterHasLearnedSkill(&lbl_8030B7F4.members[lbl_8030B7F4.formation[formationIndex]], skillIndex))
+                if (characterHasLearnedSkill(&gameState.characters[gameState.party[formationIndex]], skillIndex))
                     *flagWord |= flagMask;
             }
-        } else if (characterHasLearnedSkill((scptPartyMemberView *)
-                    ((u32)&lbl_8030B7F4 + (u32)memberIndex * 0x5CU), skillIndex)) {
+        } else if (characterHasLearnedSkill((CharacterRecord *)
+                    ((u32)&gameState + (u32)memberIndex * 0x5CU), skillIndex)) {
             *flagWord |= flagMask;
         } else {
             *flagWord &= ~flagMask;
@@ -335,17 +335,17 @@ s16 scptCmdPartyRestoreMp(u16 flags, scptHandlerRecord *record)
         record->cursor++;
         selectedMembers = lbl_80310B3C[0x20];
         if ((selectedMembers >> 8) & 1U)
-            lbl_8030B7F4.members[0].currentMp = lbl_8030B7F4.members[0].maximumMp;
+            gameState.characters[0].currentMp = gameState.characters[0].maximumMp;
         if (selectedMembers & 0x200U)
-            lbl_8030B7F4.members[1].currentMp = lbl_8030B7F4.members[1].maximumMp;
+            gameState.characters[1].currentMp = gameState.characters[1].maximumMp;
         if (selectedMembers & 0x400U)
-            lbl_8030B7F4.members[2].currentMp = lbl_8030B7F4.members[2].maximumMp;
+            gameState.characters[2].currentMp = gameState.characters[2].maximumMp;
         if (selectedMembers & 0x800U)
-            lbl_8030B7F4.members[3].currentMp = lbl_8030B7F4.members[3].maximumMp;
+            gameState.characters[3].currentMp = gameState.characters[3].maximumMp;
         if (selectedMembers & 0x1000U)
-            lbl_8030B7F4.members[4].currentMp = lbl_8030B7F4.members[4].maximumMp;
+            gameState.characters[4].currentMp = gameState.characters[4].maximumMp;
         if (selectedMembers & 0x2000U)
-            lbl_8030B7F4.members[5].currentMp = lbl_8030B7F4.members[5].maximumMp;
+            gameState.characters[5].currentMp = gameState.characters[5].maximumMp;
     }
     return (s16)((flags >> 3) & 1);
 }
@@ -357,24 +357,24 @@ s16 scptCmdPartyRestoreHp(u16 flags, scptHandlerRecord *record)
         record->cursor++;
         selectedMembers = lbl_80310B3C[0x20];
         if ((selectedMembers >> 8) & 1U)
-            lbl_8030B7F4.members[0].currentHp = lbl_8030B7F4.members[0].maximumHp;
+            gameState.characters[0].currentHp = gameState.characters[0].maximumHp;
         if (selectedMembers & 0x200U)
-            lbl_8030B7F4.members[1].currentHp = lbl_8030B7F4.members[1].maximumHp;
+            gameState.characters[1].currentHp = gameState.characters[1].maximumHp;
         if (selectedMembers & 0x400U)
-            lbl_8030B7F4.members[2].currentHp = lbl_8030B7F4.members[2].maximumHp;
+            gameState.characters[2].currentHp = gameState.characters[2].maximumHp;
         if (selectedMembers & 0x800U)
-            lbl_8030B7F4.members[3].currentHp = lbl_8030B7F4.members[3].maximumHp;
+            gameState.characters[3].currentHp = gameState.characters[3].maximumHp;
         if (selectedMembers & 0x1000U)
-            lbl_8030B7F4.members[4].currentHp = lbl_8030B7F4.members[4].maximumHp;
+            gameState.characters[4].currentHp = gameState.characters[4].maximumHp;
         if (selectedMembers & 0x2000U)
-            lbl_8030B7F4.members[5].currentHp = lbl_8030B7F4.members[5].maximumHp;
+            gameState.characters[5].currentHp = gameState.characters[5].maximumHp;
     }
     return (s16)((flags >> 3) & 1);
 }
 
 s32 scptCmdShipRestoreHp(u16 flags, scptHandlerRecord *record)
 {
-    if (flags & 1) { record->cursor++; lbl_8030B7F4.shipCurrentHp = lbl_8030B4D4.shipMaxHp; }
+    if (flags & 1) { record->cursor++; gameState.ship.currentHp = lbl_8030B4D4.shipMaxHp; }
     if (flags & 8) return 1;
     return 0;
 }

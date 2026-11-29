@@ -3,6 +3,7 @@
 #include "types.h"
 #include "game/task.h"
 #include "game/field/fscranim.h"
+#include "game/system/game_state.h"
 typedef struct hudDrawContext hudDrawContext;
 /* [V] Load widths and strides from 8021A0BC-8021BF80; names are [I]. */
 typedef struct shipStatModifier { s8 kind; u8 pad1; s16 value; } shipStatModifier;
@@ -12,10 +13,6 @@ typedef struct shipEquipmentDefinition {
 } shipEquipmentDefinition;
 typedef struct shipAccessoryDefinition { u8 pad0[0x12]; shipStatModifier modifiers[4]; u8 pad22[6]; } shipAccessoryDefinition;
 typedef struct shipCrewDefinition { u8 pad0[0x12]; shipStatModifier modifier; u8 pad16[14]; } shipCrewDefinition;
-typedef struct shipState {
-    s8 id, level; u8 name[17], pad13; s32 currentHp;
-    s16 equipment[5], accessories[3];
-} shipState;
 typedef struct shipDefinition {
     u8 name[17], pad11[3]; s32 baseMaxHp;
     s16 stat18, stat1A, stat1C, stat1E, stat20, stat22;
@@ -29,35 +26,33 @@ typedef struct shipDerivedStats {
     s32 maxHp; s16 stat4, stat6, stat8, elements[6], stat16, stat18, stat1A, stat1C;
     u8 pad1E[2]; s32 value; shipEquipmentStats equipment[5]; u8 pad42[2];
 } shipDerivedStats;
-typedef struct shipSaveStateView { u8 pad0[0x1568]; shipState ship; } shipSaveStateView;
 typedef struct shipStatsStateView { u8 pad0[0x2DC]; shipDerivedStats ship; } shipStatsStateView;
 typedef char shipEquipmentDefinitionSize[sizeof(shipEquipmentDefinition)==0x24?1:-1];
 typedef char shipAccessoryDefinitionSize[sizeof(shipAccessoryDefinition)==0x28?1:-1];
 typedef char shipDefinitionSize[sizeof(shipDefinition)==0x64?1:-1];
-typedef char shipStateSize[sizeof(shipState)==0x28?1:-1];
 s32 shipCrewIsValidId(s32 value);
 s32 shipIsValidEquipmentId(s32 value);
 s32 shipIsValidId(s32 value);
 s32 shipCrewGetModifierValue(s32 entry, s32 kind);
 s32 shipCrewBuildActiveRoster(s8 *roster);
-s32 shipSumModifierValueByKind(shipState *ship, s8 *roster, s32 kind);
-s32 shipGetEquipmentAttribute(shipState *ship, s8 *roster, shipEquipmentDefinition *item);
-s32 shipGetEquipmentCategory(shipState *ship, s8 *roster, shipEquipmentDefinition *item);
-s32 shipCalcEquipmentCost(shipState *ship, s8 *roster, shipEquipmentDefinition *item);
-s32 shipCalcEquipmentPower(shipState *ship, s8 *roster, shipEquipmentDefinition *item);
-s32 shipCalcValue(shipState *ship, s8 *roster);
-s32 fn_8021A83C(shipState *ship, s8 *roster);
-s32 fn_8021A880(shipState *ship, s8 *roster);
-s32 fn_8021A940(shipState *ship, s8 *roster);
-s32 fn_8021A9C4(shipState *ship, s8 *roster);
-s32 fn_8021AB60(shipState *ship, s8 *roster);
-s32 fn_8021AC20(shipState *ship, s8 *roster);
-s32 fn_8021ACE0(shipState *ship, s8 *roster);
-s32 shipCalcMaxHp(shipState *ship, s8 *roster);
-s32 shipCalcElementStat(shipState *ship, s8 *roster, s32 element);
-void shipFillEquipmentSlotStats(shipEquipmentStats *output, shipState *ship, s8 *roster, s32 slot);
-void shipFillStats(shipDerivedStats *output, shipState *ship, s8 *roster);
-void shipFillStatsWithActiveCrew(shipDerivedStats *output, shipState *ship);
+s32 shipSumModifierValueByKind(ShipRecord *ship, s8 *roster, s32 kind);
+s32 shipGetEquipmentAttribute(ShipRecord *ship, s8 *roster, shipEquipmentDefinition *item);
+s32 shipGetEquipmentCategory(ShipRecord *ship, s8 *roster, shipEquipmentDefinition *item);
+s32 shipCalcEquipmentCost(ShipRecord *ship, s8 *roster, shipEquipmentDefinition *item);
+s32 shipCalcEquipmentPower(ShipRecord *ship, s8 *roster, shipEquipmentDefinition *item);
+s32 shipCalcValue(ShipRecord *ship, s8 *roster);
+s32 fn_8021A83C(ShipRecord *ship, s8 *roster);
+s32 fn_8021A880(ShipRecord *ship, s8 *roster);
+s32 fn_8021A940(ShipRecord *ship, s8 *roster);
+s32 fn_8021A9C4(ShipRecord *ship, s8 *roster);
+s32 fn_8021AB60(ShipRecord *ship, s8 *roster);
+s32 fn_8021AC20(ShipRecord *ship, s8 *roster);
+s32 fn_8021ACE0(ShipRecord *ship, s8 *roster);
+s32 shipCalcMaxHp(ShipRecord *ship, s8 *roster);
+s32 shipCalcElementStat(ShipRecord *ship, s8 *roster, s32 element);
+void shipFillEquipmentSlotStats(shipEquipmentStats *output, ShipRecord *ship, s8 *roster, s32 slot);
+void shipFillStats(shipDerivedStats *output, ShipRecord *ship, s8 *roster);
+void shipFillStatsWithActiveCrew(shipDerivedStats *output, ShipRecord *ship);
 void shipRecalcStats(void);
 void shipRestoreHpToMaximum(void);
 void shipSetDefinition(s32 id);

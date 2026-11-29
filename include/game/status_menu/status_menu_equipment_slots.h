@@ -9,10 +9,6 @@ typedef struct statusMenuEquipmentCharacterView {
     u8 unk0[0x10]; s16 weaponId,armorId,accessoryId; u8 unk16[0x46];
 } statusMenuEquipmentCharacterView;
 
-typedef union statusMenuEquipmentPartyView {
-    statusMenuEquipmentCharacterView entries[8];
-    struct { u8 unk0[0x328]; s8 partyCharacterIds[8]; } fields;
-} statusMenuEquipmentPartyView;
 
 /* [V] Complete 80186E20 writes this 0xC configuration record. */
 typedef struct statusMenuEquipmentSlotDetailConfig {
@@ -21,7 +17,6 @@ typedef struct statusMenuEquipmentSlotDetailConfig {
 
 #ifdef __MWERKS__
 typedef char statusMenuEquipmentCharacterViewSize[sizeof(statusMenuEquipmentCharacterView)==0x5C?1:-1];
-typedef char statusMenuEquipmentPartyViewSize[sizeof(statusMenuEquipmentPartyView)==0x330?1:-1];
 typedef char statusMenuEquipmentSlotDetailConfigSize[sizeof(statusMenuEquipmentSlotDetailConfig)==0xC?1:-1];
 #endif
 

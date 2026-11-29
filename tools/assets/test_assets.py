@@ -7,7 +7,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from tools.recon.aklz import decompress
-from . import formats, pixels, script
+from . import formats, pixels, script, sct_roundtrip
 from .audio import pcm16
 from .explorer import REPO, safe_output, file_path
 
@@ -252,6 +252,85 @@ class ScriptTests(unittest.TestCase):
         self.assertEqual(found[17].text, (19, 20))
         self.assertEqual(report['pointers to text blocks'], 1)
         self.assertEqual(report['problems'], [])
+
+    def test_sct_roundtrip_preserves_directory_code_and_tail(self):
+        labels = (struct.pack('>I', 0) + b'init' + bytes(12) +
+                  struct.pack('>I', 17 * 4) + b'message' + bytes(9))
+        words = program() + [0xDEADBEEF]
+        source = (struct.pack('>4HI', 2002, 6, 14, 0, 2) + labels +
+                  struct.pack('>%dI' % len(words), *words) + b'\x7a')
+        image = sct_roundtrip.SctFile.from_bytes(source)
+        self.assertEqual(image.labels[0].name_slot, b'init' + bytes(12))
+        self.assertEqual(image.tail, b'\x7a')
+        self.assertEqual(image.to_bytes(), source)
+        assembly = image.to_text()
+        self.assertIn('ins 00000006 16 ', assembly)
+        self.assertIn('raw ', assembly)
+        self.assertEqual(sct_roundtrip.SctFile.from_text(assembly).to_bytes(), source)
+        wait_line = next(line for line in assembly.splitlines() if line.startswith('ins 00000006 16 '))
+        edited_text = assembly.replace(wait_line, wait_line.replace('3f800000', '40400000'))
+        edited_image = sct_roundtrip.SctFile.from_text(edited_text)
+        self.assertEqual(script.literal(edited_image.words, 7, 10), 3.0)
+        changed_word, old = image.set_wait_frames(6, 3)
+        self.assertEqual((changed_word, old), (8, struct.unpack('>I', struct.pack('>f', 1.0))[0]))
+        edited = image.to_bytes()
+        changed_at = 12 + len(labels) + 8 * 4
+        self.assertEqual(edited[:changed_at], source[:changed_at])
+        self.assertEqual(edited[changed_at + 4:], source[changed_at + 4:])
+        self.assertEqual(script.walk(image.words, [x.offset for x in image.labels])[1]['problems'], [])
+
+    def test_sct_text_rejects_missing_words_and_bad_annotation(self):
+        image = sct_roundtrip.SctFile((2002, 6, 14, 0),
+                                      [sct_roundtrip.Label(0, b'init' + bytes(12))],
+                                      [9, 0x1D, 16] + number(1.0) + [12], b'')
+        assembly = image.to_text()
+        with self.assertRaisesRegex(ValueError, 'line'):
+            sct_roundtrip.SctFile.from_text(assembly.replace('ins 00000002', 'ins 00000003'))
+        with self.assertRaisesRegex(ValueError, 'annotation'):
+            sct_roundtrip.SctFile.from_text(assembly.replace('ins 00000002 16', 'ins 00000002 17'))
+
+    def test_sct_insert_and_remove_wait_relocate_references(self):
+        image = sct_roundtrip.SctFile((2002, 6, 14, 0),
+                                      [sct_roundtrip.Label(index * 4, bytes(16))
+                                       for index in (0, 6, 17)], program(), b'')
+        inserted = image.insert_wait_before(6, 3)
+        self.assertEqual(len(inserted.words), len(image.words) + 4)
+        self.assertEqual([item.offset for item in inserted.labels], [0, 6 * 4, 21 * 4])
+        found, report = inserted.decoded()
+        self.assertEqual(report['problems'], [])
+        self.assertEqual(found[2].targets, [15])
+        self.assertEqual(found[15].pointers, [21 * 4])
+        self.assertEqual(found[19].targets, [14])
+        self.assertEqual(script.literal(inserted.words, 7, 10), 3.0)
+        self.assertEqual(sct_roundtrip.SctFile.from_text(inserted.to_text()).to_bytes(),
+                         inserted.to_bytes())
+        self.assertEqual(inserted.remove_wait(6).to_bytes(), image.to_bytes())
+
+    def test_sct_insert_reencodes_long_little_endian_goto(self):
+        far = 20000
+        words = [10, script.swap((far - 1) * 4), 16] + number(1.0) + [12]
+        words.extend([0] * (far - len(words)))
+        words.append(12)
+        image = sct_roundtrip.SctFile((2002, 6, 14, 0),
+                                      [sct_roundtrip.Label(k * 4, bytes(16)) for k in (0, 2, far)],
+                                      words, b'')
+        inserted = image.insert_wait_before(2, 3)
+        found, report = inserted.decoded()
+        self.assertEqual(report['problems'], [])
+        self.assertEqual(found[0].targets, [far + 4])
+        self.assertIn('goto offset stored little-endian', found[0].notes)
+        self.assertEqual(inserted.remove_wait(2).to_bytes(), image.to_bytes())
+
+    def test_sct_edit_rejects_non_wait_and_computed_operand(self):
+        image = sct_roundtrip.SctFile((2002, 6, 14, 0),
+                                      [sct_roundtrip.Label(0, b'init' + bytes(12))],
+                                      [9, 0x1D, 16, 0x20000001, 0x1D, 12], b'')
+        with self.assertRaisesRegex(ValueError, 'single float literal'):
+            image.set_wait_frames(2, 5)
+        with self.assertRaisesRegex(ValueError, 'decoded wait'):
+            image.set_wait_frames(0, 5)
+        with self.assertRaisesRegex(ValueError, 'frames must'):
+            image.set_wait_frames(2, 65536)
 
     def test_branch_into_an_instruction(self):
         # gosub into word 5, the '/' operator (12) of op 26's expression, which also decodes as END

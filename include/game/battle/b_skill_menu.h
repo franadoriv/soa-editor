@@ -49,7 +49,7 @@ typedef char bSkillMenuActionSizeCheck[sizeof(bSkillMenuActionView) == 0x20 ? 1 
 typedef char bSkillMenuInputSizeCheck[sizeof(bSkillMenuInputView) == 0x24 ? 1 : -1];
 
 void bSelectMenuAction(UnkTask *, s32, s16, s32);
-void bBuildLearnedSkillMenu(s32, battleCharacterRecord *, bSkillMenuState *);
+void bBuildLearnedSkillMenu(s32, CharacterRecord *, bSkillMenuState *);
 void bLearnedSkillMenuTask(UnkTask *);
 void bBuildPartySpecialMenu(bSkillMenuState *);
 void bPartySpecialMenuTask(UnkTask *);

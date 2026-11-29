@@ -64,12 +64,6 @@ typedef struct bItemMenuStockEntry {
     u8 unk3;
 } bItemMenuStockEntry;
 
-typedef struct bItemMenuInventoryView {
-    u8 unk0[0x354];
-    bItemMenuStockEntry weaponStock[80];
-    bItemMenuStockEntry armorStock[80];
-    bItemMenuStockEntry accessoryStock[80];
-} bItemMenuInventoryView;
 
 typedef struct bItemMenuBattleItemsView {
     u8 unk0[0x38];

@@ -2,6 +2,7 @@
 #define GAME_SCRIPT_RDT_SCRIPTACT_H
 
 #include "types.h"
+#include "game/system/game_state.h"
 
 /* [V] Access widths and offsets checked against 801F5468-801F7B14.
  * [I] Offset names and partial types are not recovered source declarations.
@@ -104,7 +105,6 @@ typedef char scptStateSizeCheck[sizeof(scptState) == 0x1920 ? 1 : -1];
 #endif
 
 extern scptState lbl_8030CEA0;
-extern u8 lbl_8030B7F4[];
 extern u8 lbl_80310A1C[];
 extern u32 lbl_80310B3C[];
 extern s32 lbl_80347474;

@@ -114,15 +114,15 @@ extern void bStageCreateGroupModels(bModelStdTableView *command);
 extern void bStageSpawnRequestTasks(bModelStdTableView *command);
 extern void bStageCreateNodeWaveTask(bModelStdTableView *command);
 extern void bStageCreateNodeUvScrollTask(bModelStdTableView *command);
-typedef struct Unk_800662BC_Record {
+typedef struct bFollowModelRecord {
     u8 unk0[8];
     s8 unk8;
     u8 unk9[7];
-} Unk_800662BC_Record;
-extern Unk_800662BC_Record lbl_80309730[];
+} bFollowModelRecord;
+extern bFollowModelRecord lbl_80309730[];
 /* [V] bFollowModelAppearActionTask reads base + index * 0x10 + 0x24. */
-typedef struct Unk_80066028_Bank { u32 unk0; s32 unk4; u32 unk8, unkC; } Unk_80066028_Bank;
-extern Unk_80066028_Bank lbl_803097F0[];
+typedef struct bFollowModelBank { u32 unk0; s32 unk4; u32 unk8, unkC; } bFollowModelBank;
+extern bFollowModelBank lbl_803097F0[];
 extern void bTaskNoOpSlot0(UnkTask *task);
 extern void bStageDrawFadedModelTask(UnkTask *task);
 extern void bStageDrawCameraFadedModelTask(UnkTask *task);
@@ -1692,7 +1692,7 @@ void bFollowModelAdvanceFrame(UnkTask *task, s16 index)
 }
 
 #pragma dont_inline reset
-static inline s32 unk_80061FCC_mode26(s16 mode)
+static inline s32 bFollowModelMode26(s16 mode)
 {
     switch (mode) {
     case 26: case 27: case 28:
@@ -1701,7 +1701,7 @@ static inline s32 unk_80061FCC_mode26(s16 mode)
     return 0;
 }
 
-static inline s32 unk_80061FCC_mode4(s16 mode)
+static inline s32 bFollowModelMode4(s16 mode)
 {
     switch (mode) {
     case 4: case 5: case 8:
@@ -1748,10 +1748,10 @@ void bFollowModelDrawAndAdvanceMotion(UnkTask *task, s16 index)
     } else {
         vecCopy(owners[0]->position, position);
     }
-    if (unk_80061FCC_mode26(actor->actionKind) == 1) {
+    if (bFollowModelMode26(actor->actionKind) == 1) {
         copyAngles(owners[1]->angles, work->angles);
     } else if (actor->actionKind != 6 && actor->actionKind != 19) {
-        if (unk_80061FCC_mode4(actor->actionKind) != 1) {
+        if (bFollowModelMode4(actor->actionKind) != 1) {
             bFollowModelSyncTargetYaw(task, otherTask);
         }
     }
@@ -2428,7 +2428,7 @@ s32 bFollowModelTryMirrorTargetAction(UnkTask *task)
         }
         return 0;
     }
-    if (unk_80061FCC_mode26(target->actionKind) == 1 && unk_80061FCC_mode26(actor->actionKind) == 0) {
+    if (bFollowModelMode26(target->actionKind) == 1 && bFollowModelMode26(actor->actionKind) == 0) {
         bFollowModelState->flags &= ~0x04000000;
     } else {
         bFollowModelState->flags &= ~0x04000000;
@@ -2442,7 +2442,7 @@ s32 bFollowModelTryMirrorTargetAction(UnkTask *task)
             return 0;
         }
         if (bFollowModelState->flags & 0x40000000) {
-            if (target->actionKind != 14 && unk_80061FCC_mode26(target->actionKind) != 1) {
+            if (target->actionKind != 14 && bFollowModelMode26(target->actionKind) != 1) {
                 return 0;
             }
         }
@@ -2526,7 +2526,7 @@ s32 bFollowModelTryMirrorTargetAction(UnkTask *task)
         sprintf(message, lbl_802B0610);
         return 0;
     }
-    if (lbl_80347394 == 0 && unk_80061FCC_mode26(actor->actionKind) == 1) {
+    if (lbl_80347394 == 0 && bFollowModelMode26(actor->actionKind) == 1) {
         return 0;
     }
     index = bFollowModelFindActionDescriptor(work, actionKind, actionSubtype, 1);

@@ -78,6 +78,9 @@ typedef struct PortPad {
 } PortPad;
 int port_live_open(void);                /* 1 when the run is live (opens the window at the first call) */
 void port_live_frame(const uint8_t *rgb); /* once per retrace: show 640x480 R G B bytes, wait for real time */
+/* 1 while the port runs ahead of real time, drawing nothing and playing no sound: the boot before the
+ * scene of SOAL_SCENE runs (debug.c). */
+extern int port_fast;
 void port_live_sound(const int16_t *frames, unsigned count); /* 32 kHz stereo frames, left then right */
 void port_live_pad(PortPad *pad);        /* the controller now */
 void port_live_rumble(int on);           /* the controller's motor */

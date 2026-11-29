@@ -1,4 +1,5 @@
 #include "game/status_menu/status_menu_spell_list_and_journal_viewer.h"
+#include "game/system/game_state.h"
 
 #pragma dont_inline on
 
@@ -12,7 +13,6 @@ typedef worldMapSpriteImageView Sprite;
 
 extern Context lbl_80306F88;
 extern Menu lbl_80307638[17];
-extern struct { u8 unk0[0x328]; s8 partyRoster[8]; } lbl_8030B7F4;
 extern UnkTask *lbl_8034710C;
 extern s32 lbl_80347110;
 extern void *lbl_80347154;
@@ -143,10 +143,10 @@ s32 statusMenuHandleSpellListInput(void)
     s32 count,index;
     Result result;
     u8 actor;
-    count=statusMenuCountListPageEntries(lbl_8030B7F4.partyRoster[S[1].selectionIndex],(s8)menu->categoryIndex,1,(s8)menu->pageIndex);
+    count=statusMenuCountListPageEntries(gameState.party[S[1].selectionIndex],(s8)menu->categoryIndex,1,(s8)menu->pageIndex);
     W(98)->visible=1;
     statusMenuSetControlFlags(menu,1,1,0,0,0);
-    actor=lbl_8030B7F4.partyRoster[S[1].selectionIndex];
+    actor=gameState.party[S[1].selectionIndex];
     statusMenuQueryListPage(&result,(s8)actor,menu->categoryIndex,menu->pageIndex,1);
     statusMenuSetHelpText(result.rows[menu->selectionIndex].helpText);
     switch (menu->inputState) {
@@ -220,7 +220,7 @@ void statusMenuUpdateSpellCasterTransition(void)
 /* NON_MATCHING: statusMenuRefreshSpellCaster - The seven-widget position loop is strength-reduced to pointer traversal instead of recomputing the task index; actor/menu locals receive different GPRs. Both complete loops and all ten call sites are retained. */
 void statusMenuRefreshSpellCaster(void)
 {
-    s8 *actors=lbl_8030B7F4.partyRoster;
+    s8 *actors=gameState.party;
     Menu *selection=S;
     Menu *menu=M;
     s32 actor=actors[menu->secondaryIndex];
@@ -336,7 +336,7 @@ void statusMenuInitSpellListSelection(void)
     Result result;
     Menu *menu=M;
     menu->categoryIndex=0; menu->enabledCategoryMask=0; menu->pageIndex=0;
-    actor=lbl_8030B7F4.partyRoster[selection[1].selectionIndex];
+    actor=gameState.party[selection[1].selectionIndex];
     statusMenuQueryListPage(&result,actor,menu->categoryIndex,menu->pageIndex,1);
     for (index=0;index<6;index++) {
         tasks=C.widgetTasks;
@@ -358,7 +358,7 @@ void statusMenuInitSpellListSelection(void)
     menu->enabledCategoryMask=categoryMask;
     menu->secondaryIndex=selection[1].selectionIndex; menu->previousSecondaryIndex=selection[1].selectionIndex; menu->enabledSecondaryMask=0;
     casterMask=0;
-    for (index=0;index<C.partyCount;index++) if (actorHasAnyLearnedSkill(lbl_8030B7F4.partyRoster[index])) casterMask|=1<<index;
+    for (index=0;index<C.partyCount;index++) if (actorHasAnyLearnedSkill(gameState.party[index])) casterMask|=1<<index;
     menu->enabledSecondaryMask=casterMask;
 }
 

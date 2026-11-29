@@ -1,4 +1,5 @@
 #include "game/battle/b_action_damage.h"
+#include "game/system/game_state.h"
 
 extern UnkTask *lbl_80309700[12];
 extern bActionDamageActorView *lbl_80309DE4[12];
@@ -8,7 +9,6 @@ extern bActionDamageAbilityView lbl_802C4BF0[];
 extern bActionDamageSkillView lbl_802AD440[];
 extern bActionDamageItemView lbl_802C7C34[];
 extern bActionDamageRankView lbl_802C8E54[];
-extern bActionDamagePartyView lbl_8030B7F4;
 extern bActionDamageEncounterView *lbl_80347390;
 /* [V] These full services return words in R3; the caller narrows where needed. */
 extern s32 playerCalcRank(void);
@@ -31,7 +31,7 @@ void bQueueActionDamage(s16 sourceSlot, s16 targetSlot, s32 damageMode, s8 effec
     case 1:
         if (sourceSlot < 4) {
             bActionDamageAbilityView *effectDefinition = &lbl_802C4BF0[lbl_80309174[sourceSlot].actionId];
-            s8 characterId = lbl_8030B7F4.partyMembers[sourceSlot];
+            s8 characterId = gameState.party[sourceSlot];
             element = effectDefinition->element;
             if (element < 0 || element > 5) element = attacker->weaponElement;
             if (effectDefinition->effectMode == 0) {

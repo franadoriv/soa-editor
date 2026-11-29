@@ -1,10 +1,10 @@
 #include "game/status_menu/status_menu_crew_helpers.h"
 #include "game/system/mll_and_crew_flags.h"
+#include "game/system/game_state.h"
 
 #pragma dont_inline on
 
 extern StatusMenuState lbl_80307638[22];
-extern StatusMenuPlayerView lbl_8030B7F4;
 extern StatusMenuGameModeView lbl_80310A1C;
 extern UnkTask *lbl_8034710C;
 extern u32 lbl_80310B3C[];
@@ -135,7 +135,7 @@ s32 statusMenuIsCrewMenuEnabled(void)
     case 0: case 1: case 2: case 3: case 4: case 5: case 7: case 12:
         enabled=0; break;
     default:
-        if(lbl_8030B7F4.fields.party[0]!=0) enabled=0;
+        if(gameState.party[0]!=0) enabled=0;
         else enabled=1;
         break;
     }

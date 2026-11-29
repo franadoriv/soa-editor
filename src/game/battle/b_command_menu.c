@@ -1,9 +1,9 @@
 #include "game/battle/b_command_menu.h"
 #include "game/memory.h"
+#include "game/system/game_state.h"
 
 extern bCommandMenuActionView lbl_80309174[];
 extern bCommandMenuActorView *lbl_80309DE4[];
-extern bCommandMenuPlayerStateView lbl_8030B7F4;
 extern bCommandMenuEncounterView *lbl_80347390;
 extern bCommandMenuProgressFlagsView lbl_80310B3C;
 extern bCommandMenuInputView padButtonRepeatStates[];
@@ -28,7 +28,7 @@ extern void bHudCreateCommandWheel(void *);
 extern void bHudCloseCommandWheel(void);
 extern void battleAddItem(s16);
 extern s32 battleIsSlotActive(s8);
-extern s32 characterHasLearnedSkill(bCommandMenuCharacterView *, s8);
+extern s32 characterHasLearnedSkill(CharacterRecord *, s8);
 extern s8 inventoryGetOwnedItemMask(void);
 extern u32 shipCrewCountActiveByType(void);
 extern u32 sndPlaySequence(s32, s8, s8);
@@ -108,7 +108,7 @@ void bCreateCommandPartyStatus(bCommandMenuPartyStatus *partyStatus)
     bCommandMenuActorView *actor;
     s8 *partyMembers;
 
-    partyMembers = lbl_8030B7F4.state.partyMembers;
+    partyMembers = gameState.party;
     actors = lbl_80309DE4;
     row = partyStatus->rows;
     partyStatus->showAllMembers = 0;
@@ -116,7 +116,7 @@ void bCreateCommandPartyStatus(bCommandMenuPartyStatus *partyStatus)
         actor = *actors;
         if (actor != 0) {
             statusIconFlags = 0;
-            row->level = lbl_8030B7F4.characters[*partyMembers].level;
+            row->level = gameState.characters[*partyMembers].level;
             row->currentHp = actor->currentHp;
             row->maximumHp = actor->maximumHp;
             row->currentMp = actor->currentMp;
@@ -155,7 +155,7 @@ s32 bGetPartySpecialMenuAvailability(void)
     bCommandMenuActorView **actors;
 
     if ((lbl_80310B3C.unk24 & 0x10000000) &&
-        lbl_8030B7F4.state.partyMembers[lbl_80347330] == 0 &&
+        gameState.party[lbl_80347330] == 0 &&
         lbl_80347390->maximumSpirit == lbl_80347390->currentSpirit) {
         partySlot = 0;
         actors = lbl_80309DE4;
@@ -164,7 +164,7 @@ s32 bGetPartySpecialMenuAvailability(void)
             partySlot++;
             actors++;
             if (partySlot > 3) {
-                if (lbl_8030B7F4.state.rankScore >= 100) availability = 2;
+                if (gameState.rankScore >= 100) availability = 2;
                 break;
             }
         }
@@ -177,7 +177,7 @@ s32 bGetPartySpecialMenuAvailability(void)
 void bCommandMenuTask(UnkTask *baseTask)
 {
     bCommandMenuTaskView *task = (bCommandMenuTaskView *)baseTask;
-    bCommandMenuCharacterView *character;
+    CharacterRecord *character;
     bCommandMenuActionView *plan;
     bCommandMenuWheelWork *work;
     s32 index, noActiveActorsRemaining, selected, currentElement, ownedElementMask;
@@ -208,7 +208,7 @@ void bCommandMenuTask(UnkTask *baseTask)
         else lbl_80346C0D = 1;
         /* fallthrough */
     case 1:
-        character = &lbl_8030B7F4.characters[lbl_8030B7F4.state.partyMembers[lbl_80347330]];
+        character = &gameState.characters[gameState.party[lbl_80347330]];
         lbl_80346C0C = bGetPartySpecialMenuAvailability();
         if (lbl_80346C0C == 0) {
             for (index = 0; index < 4; index++) {

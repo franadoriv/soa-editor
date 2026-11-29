@@ -1,11 +1,11 @@
 #include "game/field/fld_battle_results.h"
+#include "game/system/game_state.h"
 
 #pragma dont_inline on
 
 extern s32 lbl_803475D8, lbl_80346DD4;
 extern fldResultsSummaryView lbl_803082F8;
 extern struct { u32 unk0,unk4,unk8; } *lbl_80311A60[];
-extern struct { char name[0x5C]; } lbl_8030B7F4[];
 extern struct { char name[0x11]; s8 elementIndex; u8 unk12[0x1E]; } lbl_802C4BF0[];
 extern struct { u8 unk0[0x12]; s8 unk12; u8 unk13[0x11]; } lbl_802D7E4C[];
 extern void *fn_801E1C7C(u32);
@@ -665,7 +665,7 @@ void fldBattleResultsDrawMembers(void)
         dx=(s32)animated->offsetX; dy=(s32)animated->offsetY; depth=W->layerDepths[memberIndex];
         DRAW_AT(15,dx-8,dy+88+memberIndex*64,0); depth+=0.05f*drawn->quadCount; DRAW_AT(16,dx-8,dy+88+memberIndex*64,0); depth+=0.05f*drawn->quadCount;
         DRAW_AT(17,dx-8,dy+88+memberIndex*64,0); depth+=0.05f*drawn->quadCount; DRAW_AT(characterId+24,dx+16,dy+86+memberIndex*64,0); depth+=0.05f*drawn->quadCount;
-        textSetPriority(depth); textQueueString((s16)(dx+78),(s16)(dy+94+memberIndex*64),lbl_8030B7F4[characterId].name);
+        textSetPriority(depth); textQueueString((s16)(dx+78),(s16)(dy+94+memberIndex*64),(char *)gameState.characters[characterId].name);
         textQueueString((s16)(dx+216),(s16)(dy+94+memberIndex*64),fldResultsLevelLabel);
         textQueueDecimalNumber((s16)(dx+240),(s16)(dy+94+memberIndex*64),W->members[memberIndex].level,0xC002);
         textSetPriority(depth+1.25f); textSetColor(W->colorTweens[memberIndex].currentColor);

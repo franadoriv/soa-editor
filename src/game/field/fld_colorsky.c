@@ -361,4 +361,4 @@ void fldColorsky(UnkTask *task)
 #ifdef __MWERKS__
 __declspec(section ".sdata2")
 #endif
-const f32 unk_80099F28_poolTail = 0.0f;
+const f32 fldColorskyPoolTail = 0.0f;

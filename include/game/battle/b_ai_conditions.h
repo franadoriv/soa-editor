@@ -3,6 +3,7 @@
 
 #include "game/task.h"
 #include "game/math/vector_math.h"
+#include "game/system/game_state.h"
 
 /* [V] Field widths and offsets checked against all loads/stores in
  * 8008AAC8-8008B9E0. [I] These are views of shared storage, not recovered
@@ -26,10 +27,6 @@ typedef struct bAiConditionPositionWorkView {
     vec3Components position;
 } bAiConditionPositionWorkView;
 
-typedef struct bAiConditionPlayerStateView {
-    u8 pad0[0xB];
-    s8 leadCharacterLevel;
-} bAiConditionPlayerStateView;
 
 typedef struct bAiConditionSpiritView {
     u8 pad0[6];
@@ -38,7 +35,6 @@ typedef struct bAiConditionSpiritView {
 } bAiConditionSpiritView;
 
 extern bAiConditionActorView *lbl_80309DE4[12];
-extern bAiConditionPlayerStateView lbl_8030B7F4;
 extern s8 lbl_80347340;
 extern bAiConditionSpiritView *lbl_80347390;
 

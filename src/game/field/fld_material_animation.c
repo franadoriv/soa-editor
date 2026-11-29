@@ -228,4 +228,4 @@ void fldActorInitMaterialAnimation(fldMaterialWork *work)
 
 /* [V] 803490E0 is read by lfs as 100.0f; its final word is zero.
  * Expression literals emit D0, D4 alignment, D8 conversion bias and E0. */
-__declspec(section ".sdata2") const f32 unk_800C5C14_poolTail = 0.0f;
+__declspec(section ".sdata2") const f32 fldMaterialAnimationPoolTail = 0.0f;

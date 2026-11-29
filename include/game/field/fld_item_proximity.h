@@ -26,7 +26,6 @@ typedef struct fldProximityCueTables {
     fldProximityBandValues rumblePeriods; u8 pad162[2];
     fldProximityBandValues rumbleStrengths;
 } fldProximityCueTables;
-typedef struct fldProximityGameState { u8 pad0[0xB4D]; u8 proximityLevel; } fldProximityGameState;
 typedef struct fldProximityDialogState { u8 pad0[0x15C8]; s32 dialogActive; } fldProximityDialogState;
 typedef struct fldProximityInputState { u8 pad0[8]; u32 buttons; } fldProximityInputState;
 void esahaiti(UnkTask *);

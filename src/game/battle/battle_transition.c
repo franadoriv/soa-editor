@@ -751,4 +751,4 @@ void battleTransitionInitPools(void)
 #ifdef __MWERKS__
 __declspec(section ".sdata2")
 #endif
-const f32 unk_80097CEC_poolTail = 0.0f;
+const f32 battleTransitionPoolTail = 0.0f;

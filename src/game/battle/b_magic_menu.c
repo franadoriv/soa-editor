@@ -1,13 +1,13 @@
 #include "game/battle/b_magic_menu.h"
 #include "game/memory.h"
 #include "game/system/pad_button_repeat.h"
+#include "game/system/game_state.h"
 
 extern bMagicMenuSpellView lbl_802C4BF0[];
 extern bMenuConsumableItemView lbl_802C7C34[];
 extern void *lbl_802F6918[];
 extern bMenuActionReservationView lbl_80309174[];
 extern battleActorStats *lbl_80309DE4[];
-extern battlePlayerStateView lbl_8030B7F4;
 extern UnkTask *lbl_80347308;
 extern UnkTask *lbl_80347314;
 extern UnkTask *lbl_80347318;
@@ -16,7 +16,7 @@ extern battleEncounterState *lbl_80347390;
 extern s32 lbl_8034757C;
 extern s32 lbl_80346C10;
 
-extern s32 characterHasLearnedSkill(battleCharacterRecord *, s8);
+extern s32 characterHasLearnedSkill(CharacterRecord *, s8);
 extern s32 battleCompareMenuSortKeys(const void *, const void *);
 extern void qsort(void *, u32, u32, s32 (*)(const void *, const void *));
 extern void bHudCreateSelectionList(void *);
@@ -27,7 +27,7 @@ extern void bSelectMenuAction(UnkTask *, s32, s16, s32);
 /* NON_MATCHING: bBuildMagicMenu - pass 1: two loop shapes leave typed entry addressing and register allocation different; all scan, wrap and padding paths reviewed. */
 void bBuildMagicMenu(bMagicMenuState *menu)
 {
-    battleCharacterRecord *character;
+    CharacterRecord *character;
     bMagicMenuSpellView *spell;
     bMagicMenuEntry *entry;
     void **description;
@@ -39,7 +39,7 @@ void bBuildMagicMenu(bMagicMenuState *menu)
     s8 spiritCost;
 
     menu->categoryMask = 0;
-    character = &lbl_8030B7F4.characters[lbl_8030B7F4.partyMembers[lbl_80347330]];
+    character = &gameState.characters[gameState.party[lbl_80347330]];
     for (category = 0; category < 6; category++) {
         spell = lbl_802C4BF0;
         spellId = 0;

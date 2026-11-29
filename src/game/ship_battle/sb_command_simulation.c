@@ -1,4 +1,5 @@
 #include "game/ship_battle/sb_command_simulation.h"
+#include "game/system/game_state.h"
 
 typedef sbCommandInventoryEntry Entry;
 typedef sbCommandWeapon Skill;
@@ -35,10 +36,6 @@ typedef struct sbCommandSaveCharacterView {
     s16 unk1A,unk1C,unk1E; u8 unk20[4]; s32 experience; u8 unk28[0xC];
     s16 unk34,unk36,unk38,unk3A,unk3C,unk3E,criticalChance,unk42; u8 unk44[0x18];
 } sbCommandSaveCharacterView;
-typedef struct sbCommandSavePartyView {
-    sbCommandSaveCharacterView characters[8]; u8 unk2E0[0x48]; s8 party[4]; u8 unk32C[0x20];
-    s32 money; u8 unk350[0x3C4]; Entry items[80]; u8 unk854[0x140]; Entry specialItems[30];
-} sbCommandSavePartyView;
 typedef struct sbCommandPhaseFlagsView { u8 unk0[0x34]; f32 playerFirstFlags,playerSecondFlags,enemyFirstFlags,enemySecondFlags; } sbCommandPhaseFlagsView;
 typedef struct sbCommandSelections { u8 unk0[0x14]; s8 commands[4][5]; } sbCommandSelections;
 typedef struct sbCommandRewardCharacter {
@@ -68,7 +65,6 @@ extern sbCommandMagicDefinition lbl_802C4BF0[];
 extern sbCommandAbilityDefinition lbl_802C7C34[],lbl_802D8A2C[],lbl_802D8E64[];
 extern sbCommandEnemyDefinition lbl_802D6934[];
 extern sbCommandBattlePartyView lbl_8030B4D4;
-extern sbCommandSavePartyView lbl_8030B7F4;
 extern sbCommandRewards lbl_803082F8;
 extern sbCommandSelections lbl_80308E90;
 extern void *lbl_803474D8;
@@ -280,7 +276,7 @@ s32 sbApplyPhaseStatChanges(s32 phaseIndex,s32 side)
 void sbBuildPlayerPhaseCommand(Command *command,s32 phaseIndex)
 {
     Inventory *inventory=sbMenuGetSnapshot(); s8 *selection=lbl_80308E90.commands[phaseIndex]; Group *group; s32 count,i; sbCommandAbilityDefinition *ability;
-    command->kind=selection[0]; command->side=0; command->actorIndex=selection[1]; command->actorDefinitionIndex=lbl_8030B7F4.party[command->actorIndex];
+    command->kind=selection[0]; command->side=0; command->actorIndex=selection[1]; command->actorDefinitionIndex=gameState.party[command->actorIndex];
     command->actionIndex=selection[2]; command->parameterId=selection[3]; command->endPhase=selection[4];
     command->mode=lbl_8034727C->playerStats->weapons[command->actionIndex].mode; command->effectId=0;
     count=lbl_8034727C->phaseCount; group=&lbl_8034727C->playerResults[phaseIndex];
@@ -414,7 +410,7 @@ void sbCommitSimulationResults(void)
     case 1:
         INIT_INFO(inventory);
         increment=lbl_8034727C->rewardExperience/count+1;
-        INIT_REWARD_HEAD(increment,lbl_8034727C->rewardMoney); lbl_8030B7F4.money+=lbl_8034727C->rewardMoney;
+        INIT_REWARD_HEAD(increment,lbl_8034727C->rewardMoney); gameState.money+=lbl_8034727C->rewardMoney;
         for (i=0;i<4;i++) {
             id=lbl_8034727C->rewardItems[i].unk0;
             if (id!=-1) {
@@ -425,27 +421,27 @@ void sbCommitSimulationResults(void)
         }
         temporary=fn_801E1C7C(4*sizeof(sbCommandRewardCharacter)); menuCommitSnapshotToSave();
         for (i=0;i<4;i++) {
-            id=lbl_8030B7F4.party[i]; if (id==-1) break;
-            out=&lbl_803082F8.characters[i]; old=&temporary[i]; player=&lbl_8030B7F4.characters[id];
+            id=gameState.party[i]; if (id==-1) break;
+            out=&lbl_803082F8.characters[i]; old=&temporary[i]; player=(sbCommandSaveCharacterView *)(&gameState.characters[id]);
             out->characterId=id; out->active=1; out->level=player->level; out->experience=player->experience; out->battleExperience=lbl_8030B4D4.characters[id].experience;
             COPY_PLAYER_STATS(old,player); characterSetExperienceAndLevelUp(id,player->experience+increment); PLAYER_DELTAS(out,player,old);
         }
         memFree(temporary); partyRecalcDerivedStats();
-        memCopy(lbl_8030B7F4.items,inventory->items,sizeof(inventory->items));
-        memCopy(lbl_8030B7F4.specialItems,inventory->specialItems,sizeof(inventory->specialItems));
+        memCopy(gameState.inventory.groups.items,inventory->items,sizeof(inventory->items));
+        memCopy(gameState.inventory.groups.shipItems,inventory->specialItems,sizeof(inventory->specialItems));
         for (i=0;i<3;i++) { id=lbl_803082F8.items[i].itemId; if (id!=-1) for (j=0;j<lbl_803082F8.items[i].quantity;j++) inventoryAddItem(id); }
         break;
     case 3: case 4: break;
     default:
         INIT_INFO(inventory); INIT_REWARD_HEAD(0,0); menuCommitSnapshotToSave();
         for (i=0;i<4;i++) {
-            id=lbl_8030B7F4.party[i]; if (id==-1) break;
-            out=&lbl_803082F8.characters[i]; player=&lbl_8030B7F4.characters[id];
+            id=gameState.party[i]; if (id==-1) break;
+            out=&lbl_803082F8.characters[i]; player=(sbCommandSaveCharacterView *)(&gameState.characters[id]);
             out->characterId=id; out->active=1; out->level=player->level; out->experience=player->experience; out->battleExperience=lbl_8030B4D4.characters[id].experience; out->level=player->level;
             out->unk2C=0; out->unk2E=0; out->unk30=0; out->unk32=0; out->unk34=0; out->unk36=0; out->unk3C=0; out->unk3A=0; out->unk38=0;
         }
-        memCopy(lbl_8030B7F4.items,inventory->items,sizeof(inventory->items));
-        memCopy(lbl_8030B7F4.specialItems,inventory->specialItems,sizeof(inventory->specialItems));
+        memCopy(gameState.inventory.groups.items,inventory->items,sizeof(inventory->items));
+        memCopy(gameState.inventory.groups.shipItems,inventory->specialItems,sizeof(inventory->specialItems));
         break;
     }
     memFree(lbl_8034727C);
@@ -575,7 +571,7 @@ s32 sbRollWeaponHit(Result *result,s32 phaseIndex)
 }
 #define CRITICAL(result,chance,threshold) do { \
     (chance)=rand()%100; \
-    if ((result)->side==0) (threshold)=lbl_8030B7F4.characters[(result)->actorDefinitionIndex].criticalChance; \
+    if ((result)->side==0) (threshold)=gameState.characters[(result)->actorDefinitionIndex].stats[3]; \
     else (threshold)=lbl_802D6934[(result)->actorDefinitionIndex].criticalChance; \
 } while (0)
 s32 sbRollWeaponCritical(Result *result,s32 unused)

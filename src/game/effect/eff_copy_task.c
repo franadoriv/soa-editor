@@ -216,4 +216,4 @@ UnkTask *effCopyTask(u16 sourceId, u16 destinationId) {
 }
 
 /* [V] The three expression literals precede this unused zero word in .sdata2. */
-__declspec(section ".sdata2") const f32 unk_800A3ED4_poolTail = 0.0f;
+__declspec(section ".sdata2") const f32 effCopyTaskPoolTail = 0.0f;

@@ -2,16 +2,18 @@
 #define GAME_MODEL_ACTOR_DRAW_H
 
 #include "types.h"
+#include "game/system/character_record.h"
+#include "game/system/game_state.h"
 
 /* [V] Field widths and array strides below are from GEAE8P loads/stores in
  * itemGetEffectValueByKind, inventoryGetItemCount..inventoryCompareEntriesBySortA. Names describe access roles only. */
-typedef struct E4C70Effect {
+typedef struct ItemEffect {
     s8 kind;
     u8 reserved;
     s16 value;
-} E4C70Effect;
+} ItemEffect;
 
-typedef struct E4C70Item20 {
+typedef struct WeaponRecord {
     u8 prefix[0x11];
     s8 owner;
     u8 queryByte;
@@ -21,10 +23,10 @@ typedef struct E4C70Item20 {
     u16 value;
     s16 base18;
     s16 base1A;
-    E4C70Effect effect;
-} E4C70Item20;
+    ItemEffect effect;
+} WeaponRecord;
 
-typedef struct E4C70Item28 {
+typedef struct EquipmentRecord {
     u8 prefix[0x11];
     s8 owner;
     u8 queryByte;
@@ -32,10 +34,10 @@ typedef struct E4C70Item28 {
     u8 sortB;
     u8 reserved15;
     u16 value;
-    E4C70Effect effects[4];
-} E4C70Item28;
+    ItemEffect effects[4];
+} EquipmentRecord;
 
-typedef struct E4C70Item24A {
+typedef struct UsableItemRecord {
     u8 prefix[0x11];
     u8 flags;
     s8 effect;
@@ -48,17 +50,17 @@ typedef struct E4C70Item24A {
     u8 reserved1A[2];
     s16 amount;
     u8 reserved1E[6];
-} E4C70Item24A;
+} UsableItemRecord;
 
-typedef struct E4C70Item16 {
+typedef struct KeyItemRecord {
     u8 prefix[0x11];
     u8 queryByte;
     u8 sortA;
     u8 sortB;
     u16 value;
-} E4C70Item16;
+} KeyItemRecord;
 
-typedef struct E4C70Item24B {
+typedef struct ShipWeaponRecord {
     u8 prefix[0x11];
     s8 owner;
     u8 kind;
@@ -66,26 +68,26 @@ typedef struct E4C70Item24B {
     s16 base14;
     s16 base16;
     u8 reserved18[2];
-    E4C70Effect effect;
+    ItemEffect effect;
     u16 value;
     u8 queryByte;
     u8 sortA;
     u8 sortB;
     u8 tail;
-} E4C70Item24B;
+} ShipWeaponRecord;
 
-typedef struct E4C70Item28B {
+typedef struct ShipAccessoryRecord {
     u8 prefix[0x11];
     s8 owner;
-    E4C70Effect effects[4];
+    ItemEffect effects[4];
     u16 value;
     u8 queryByte;
     u8 sortA;
     u8 sortB;
     u8 tail;
-} E4C70Item28B;
+} ShipAccessoryRecord;
 
-typedef struct E4C70Item24C {
+typedef struct ShipItemRecord {
     u8 prefix[0x11];
     u8 flags;
     u8 effect;
@@ -99,95 +101,12 @@ typedef struct E4C70Item24C {
     u8 reserved1B;
     s16 amount;
     u8 reserved1E[6];
-} E4C70Item24C;
+} ShipItemRecord;
 
-typedef struct E4C70InventoryEntry {
-    s16 item;
-    s8 count;
-    u8 reserved;
-} E4C70InventoryEntry;
 
-typedef union E4C70Inventory {
-    E4C70InventoryEntry entries[510];
-    struct {
-        E4C70InventoryEntry inventory0[0x50];
-        E4C70InventoryEntry inventory1[0x50];
-        E4C70InventoryEntry inventory2[0x50];
-        E4C70InventoryEntry inventory3[0x50];
-        E4C70InventoryEntry inventory4[0x50];
-        E4C70InventoryEntry inventory7[0x1E];
-        E4C70InventoryEntry inventory5[0x28];
-        E4C70InventoryEntry inventory6[0x28];
-    } groups;
-} E4C70Inventory;
 
-typedef struct E4C70Character {
-    u8 name[11];
-    s8 level;
-    u8 unkC;
-    s8 currentMP;
-    s8 maximumMP;
-    u8 unkF;
-    s16 equipment0;
-    s16 equipment1;
-    s16 equipment2;
-    s16 tier;
-    s16 current;
-    s16 maximum;
-    s16 stat1C;
-    s16 stat1E;
-    s16 stat20;
-    s16 stat22;
-    u32 experience;
-    f32 mpGrowth;
-    u8 learned[8];
-    s8 skillLevels[6];
-    s16 stats[5];
-    s32 skillExperience[6];
-} E4C70Character;
 
-typedef struct E4C70Party {
-    s8 members[5];
-    u8 count;
-    u8 kind;
-    s8 stage;
-    s8 progress;
-    u8 name[17];
-    s16 value1A;
-    s16 value1C;
-    s16 value1E;
-    s16 value20;
-    u8 reserved22[2];
-    u32 money;
-    u32 value28;
-    E4C70Inventory inventory;
-    u8 trailing[8];
-} E4C70Party;
 
-typedef struct E4C70GameState {
-    E4C70Character characters[8];
-    u8 reserved2E0[0x48];
-    s8 party[5];
-    u8 reserved32D[0x1B];
-    s16 unk348;
-    u8 reserved34A[2];
-    s32 unk34C;
-    s32 unk350;
-    E4C70Inventory inventory;
-    u8 eventB4C;
-    u8 reservedB4D[2];
-    u8 transition;
-    u8 flagsB50;
-    u8 reservedB51[0xF7];
-    E4C70Party backup;
-    u8 reserved1474[0xF4];
-    s8 vehicleKind;
-    u8 vehicleUpgrade;
-    u8 reserved156A[0x12];
-    s32 vehicleCurrent;
-    s16 vehicleEquipment0[5];
-    s16 vehicleEquipment1[3];
-} E4C70GameState;
 
 /* [V] actorSequenceSetCursor/801E5F1C access all fields of this sequence header. */
 typedef struct actorDrawSequence {
@@ -332,20 +251,16 @@ typedef struct actorModelTree {
 } actorModelTree;
 
 /* [V] Compile-time stride checks for target MWCC's layout. */
-typedef char E4C70CheckItem20[sizeof(E4C70Item20) == 0x20 ? 1 : -1];
-typedef char E4C70CheckItem28[sizeof(E4C70Item28) == 0x28 ? 1 : -1];
-typedef char E4C70CheckItem24A[sizeof(E4C70Item24A) == 0x24 ? 1 : -1];
-typedef char E4C70CheckItem16[sizeof(E4C70Item16) == 0x16 ? 1 : -1];
-typedef char E4C70CheckItem24B[sizeof(E4C70Item24B) == 0x24 ? 1 : -1];
-typedef char E4C70CheckItem28B[sizeof(E4C70Item28B) == 0x28 ? 1 : -1];
-typedef char E4C70CheckItem24C[sizeof(E4C70Item24C) == 0x24 ? 1 : -1];
-typedef char E4C70CheckCharacter[sizeof(E4C70Character) == 0x5C ? 1 : -1];
-typedef char E4C70CheckInventory[sizeof(E4C70Inventory) == 0x7F8 ? 1 : -1];
-typedef char E4C70CheckParty[sizeof(E4C70Party) == 0x82C ? 1 : -1];
-typedef char E4C70CheckGameState[sizeof(E4C70GameState) == 0x1590 ? 1 : -1];
-typedef char E4C70CheckSequence[sizeof(actorDrawSequence) == 0x14 ? 1 : -1];
-typedef char E4C70CheckActor[sizeof(actorWork) == 0x258 ? 1 : -1];
-typedef char E4C70CheckNode[sizeof(actorModelNode) == 0x34 ? 1 : -1];
+typedef char WeaponRecordSizeCheck[sizeof(WeaponRecord) == 0x20 ? 1 : -1];
+typedef char EquipmentRecordSizeCheck[sizeof(EquipmentRecord) == 0x28 ? 1 : -1];
+typedef char UsableItemRecordSizeCheck[sizeof(UsableItemRecord) == 0x24 ? 1 : -1];
+typedef char KeyItemRecordSizeCheck[sizeof(KeyItemRecord) == 0x16 ? 1 : -1];
+typedef char ShipWeaponRecordSizeCheck[sizeof(ShipWeaponRecord) == 0x24 ? 1 : -1];
+typedef char ShipAccessoryRecordSizeCheck[sizeof(ShipAccessoryRecord) == 0x28 ? 1 : -1];
+typedef char ShipItemRecordSizeCheck[sizeof(ShipItemRecord) == 0x24 ? 1 : -1];
+typedef char actorDrawSequenceSizeCheck[sizeof(actorDrawSequence) == 0x14 ? 1 : -1];
+typedef char actorWorkSizeCheck[sizeof(actorWork) == 0x258 ? 1 : -1];
+typedef char actorModelNodeSizeCheck[sizeof(actorModelNode) == 0x34 ? 1 : -1];
 
 s32 itemGetCategory(s16 item);
 s32 itemGetCategoryFirstId(s16 item);
