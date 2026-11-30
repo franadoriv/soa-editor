@@ -34,7 +34,12 @@
  * at the title): when the title's own mode is about to start one (7 or 8 of titleModeHandlers), it is
  * set to 9, the title screen, where the game goes when a demo ends. With SOAL_SCENE the first demo is
  * still started, since its entry into the field is the one that scene takes. An export without the
- * demos' files needs this (tools/port/web_export.py). */
+ * demos' files needs this (tools/port/web_export.py).
+ *
+ * SOAL_SAVES=0 is for a build without saved games: START at the title's PRESS START begins a new game.
+ * The game opens its menu there (New Game, Continue: mode 12, titleUpdateMenu) with New Game chosen; the
+ * port presses A for the player while that menu is up, so the game's own New Game runs. The menu shows
+ * for the moment it takes to open. It expects a memory card without saves, as an export's is. */
 #include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -50,6 +55,7 @@
 #define SCENE_PREVIOUS 0x80311AC0u /* lbl_80311AC0.previous */
 #define SCENE_NUMBER 0x80311AC4u /* lbl_80311AC0.number */
 #define SCENE_PART 0x80311AC8u   /* lbl_80311AC0.part, a letter */
+#define PAD_A 0x0100u            /* PAD_BUTTON_A */
 
 int port_fast;
 
@@ -163,6 +169,20 @@ static void new_game_scene(const char *name)
     port_log("retrace %u: New Game starts in scene me%03ld%c instead (SOAL_NEW_GAME_SCENE), with Vyse in the party", port_frame, number, part);
 }
 
+static void no_saves(void)
+{
+    static int told;
+
+    port_pad_press = 0;
+    if (word(MAIN_MODE) != 3 || word(TITLE_STATE) != 12) {
+        told = 0;
+        return;
+    }
+    if (!told) port_log("retrace %u: New Game is chosen for the player (SOAL_SAVES=0)", port_frame);
+    told = 1;
+    if (port_frame % 4 < 2) port_pad_press = PAD_A; /* pressed for two retraces, released for two */
+}
+
 static void skip_attract(void)
 {
     uint32_t state;
@@ -180,7 +200,7 @@ void port_debug_frame(void)
 {
     static int select = -1;
     static const char *scene, *new_game;
-    static int attract;
+    static int attract, saves;
 
     port_script_trace_frame();
     if (select < 0) {
@@ -188,11 +208,13 @@ void port_debug_frame(void)
         scene = port_setting("SOAL_SCENE", NULL);
         new_game = port_setting("SOAL_NEW_GAME_SCENE", NULL);
         attract = port_setting_number("SOAL_ATTRACT", 1) != 0;
+        saves = port_setting_number("SOAL_SAVES", 1) != 0;
         port_fast = scene != NULL;
     }
     if (scene) start_scene(scene);
     if (new_game) new_game_scene(new_game);
     /* SOAL_SCENE's scene takes the place of the first demo's: that one entry into the field is needed */
     if (!attract && (!scene || scene_started)) skip_attract();
+    if (!saves) no_saves();
     if (select) scene_select();
 }

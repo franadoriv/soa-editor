@@ -81,6 +81,7 @@ void port_live_frame(const uint8_t *rgb); /* once per retrace: show 640x480 R G 
 /* 1 while the port runs ahead of real time, drawing nothing and playing no sound: the boot before the
  * scene of SOAL_SCENE runs (debug.c). */
 extern int port_fast;
+extern uint16_t port_pad_press;          /* buttons the port presses for the player this retrace (debug.c) */
 void port_live_sound(const int16_t *frames, unsigned count); /* 32 kHz stereo frames, left then right */
 void port_live_pad(PortPad *pad);        /* the controller now */
 void port_live_rumble(int on);           /* the controller's motor */

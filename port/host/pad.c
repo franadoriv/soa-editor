@@ -60,6 +60,8 @@ static uint16_t scripted_buttons(void)
 
 /* PADStatus: u16 button; s8 stickX, stickY, substickX, substickY; u8 triggerL, triggerR, analogA,
  * analogB; s8 err. Returns the mask of controllers that support the motor. */
+uint16_t port_pad_press;
+
 uint32_t PADRead(void *status)
 {
     uint8_t *pads = status;
@@ -70,7 +72,7 @@ uint32_t PADRead(void *status)
 
     port_live_pad(&pad); /* nothing held in a headless run */
     memset(pads, 0, 4 * PAD_STATUS_SIZE);
-    put_be16(pads, (held & 0x1F7F) | pad.buttons);
+    put_be16(pads, (held & 0x1F7F) | pad.buttons | port_pad_press);
     pads[2] = (uint8_t)(held & 0x2000 ? -80 : held & 0x4000 ? 80 : pad.stick_x); /* stick X */
     pads[3] = (uint8_t)(held & 0x8000 ? -80 : held & 0x0080 ? 80 : pad.stick_y); /* stick Y, up is positive */
     pads[4] = (uint8_t)pad.c_x;

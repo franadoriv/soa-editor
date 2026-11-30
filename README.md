@@ -102,6 +102,7 @@ Settings are environment variables. The ones most used:
 | `SOAL_SCENE` | start in this scene (`me201a`) about a second after launch, without the logos, the title or its menus | off |
 | `SOAL_NEW_GAME_SCENE` | the title's New Game starts in this scene instead of the game's first one | off |
 | `SOAL_ATTRACT` | 0 leaves out the demos the title plays before it shows | 1 |
+| `SOAL_SAVES` | 0 is a build without saved games: START at the title begins a new game, without the menu | 1 |
 | `SOAL_SCT_TRACE` | file for the trace of the running field script, read by the editor | off |
 | `SOAL_SCT_DIR` | root directory of replacement or new disc files (scripts, maps), with `aliases.txt` for a new scene's map | off |
 | `SOAL_LUA_CHUNK` | a 32-bit PC Lua 5.2.4 bytecode chunk run as an auxiliary coroutine | off |
