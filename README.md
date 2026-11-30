@@ -1,12 +1,66 @@
-# Skies of Arcadia Legends decompilation
+<p align="center">
+  <img src="docs/images/title.jpg" width="640" alt="The title screen of Skies of Arcadia Legends, drawn by this project's port of the game in a browser">
+</p>
 
-A decompilation of *Skies of Arcadia Legends* (GameCube, USA release, game ID `GEAE8P`) into C, with two
-targets built from the same source:
+# Skies of Arcadia Legends: editor and decompilation
+
+An editor for the scenes of *Skies of Arcadia Legends* (GameCube, USA release, game ID `GEAE8P`), and the
+decompilation of the game that it stands on.
+
+**The goal is the editor**: open a scene of the game the way an engine editor shows one, change it or write
+a new one, press Play, and export the result. The decompilation is the means. Because the game's code is
+rebuilt from C and runs natively on a PC, Play and Export run the game itself with your scenes in place of
+the disc's, instead of an imitation of it.
+
+![The editor's Scene workspace with Pirate Isle open](docs/images/editor-scene.png)
+
+This repository contains no files of the game. You need your own copy of the game for everything here.
+The pictures on this page are screenshots.
+
+## The editor
+
+[tools/soa-editor](tools/soa-editor/README.md) is a native application written in Rust. It opens one scene at
+a time, and a scene is what the game loads for it: a map with its objects, a script and its dialogues. Work
+is kept in a mod project, apart from the disc's files, which the editor only reads.
+
+| | |
+|---|---|
+| ![An object selected in the scene](docs/images/editor-inspector.png) | ![A scene's script as Lua](docs/images/editor-script.png) |
+| **Scene and Inspector.** Every object where the game places it. Select one to move it, duplicate it, change its textures, and see the script and the dialogue behind it. | **Script.** The game's field scripts as Lua source, with named commands. Save compiles the script into the project. |
+| ![The dialogues of a scene](docs/images/editor-dialogs.png) | ![A character model with its motions](docs/images/editor-models.png) |
+| **Dialogs.** The messages a scene shows, by speaker, with a preview of the game's text box. | **Models.** Textured models with their skeletons and motions, and export to FBX. |
+
+What it does today:
+
+- **Edits scenes**: moves and adds objects on a map, replaces textures with imported PNG files, and edits
+  scripts and dialogues.
+- **Makes new scenes**: a new script on the map of an existing scene, with its own dialogue.
+- **Plays them**: Play (F5) starts the PC port in the open scene, without the logos or the title, and the
+  editor follows the script as it runs.
+- **Exports them**: the Export window makes a folder that runs in a browser (WebGL2) with the scenes you
+  choose and only the disc files they read. A project can also be written into a copy of your disc image
+  (`--project-disc`).
+
+![The Export window](docs/images/editor-export.png)
+
+To try it, extract your disc and build the port as the sections below describe, then:
+
+```sh
+cargo run --release --manifest-path tools/soa-editor/Cargo.toml
+```
+
+The editor opens on its projects and says there what it still needs: the game's files, and the PC port for
+Play. Its [README](tools/soa-editor/README.md) describes every part of the window, and its
+[roadmap](tools/soa-editor/ROADMAP.md) what is planned: setting up from a disc image alone, and mods
+written in C.
+
+## What it stands on
+
+Two targets are built from the same C source:
 
 - **Matching build**: rebuilds the original executable byte for byte.
-- **PC port**: the game's code compiled natively, with a platform layer in place of the GameCube libraries.
-
-This repository contains no game content. You need your own copy of the game.
+- **PC port**: the game's code compiled natively, with a platform layer in place of the GameCube
+  libraries. It is what the editor runs for Play and for Export.
 
 ## Original files
 
@@ -130,6 +184,6 @@ with the game and full scene replacement remain open.
 
 - [tools/assets](tools/assets/README.md): reads the files of the disc without the game. It lists and
   decompresses them, exports textures, banners and sounds, and disassembles the field scripts.
-- [tools/soa-editor](tools/soa-editor/README.md): a native viewer for the scripts and the models, with FBX
-  export.
+- [tools/soa-editor](tools/soa-editor/README.md): the editor: scenes, scripts, dialogues and models, Play in
+  the PC port, and export.
 - [tools/lua](tools/lua): Lua bytecode cookers, PC VM tests and standalone GameCube VM probes.
