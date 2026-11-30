@@ -8,7 +8,7 @@
 <style>
   html, body { margin: 0; height: 100%; background: #151515; color: #c4c4c4; font: 13px system-ui, sans-serif; }
   main { min-height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; }
-  canvas { width: min(96vw, calc(96vh * 4 / 3 - 60px)); aspect-ratio: 4 / 3; background: #000; }
+  canvas { width: min(96vw, calc(96vh * 4 / 3 - 60px)); aspect-ratio: 4 / 3; background: #000; touch-action: none; }
   button { font: inherit; padding: 8px 22px; border: 0; border-radius: 4px; background: #2f8f46; color: #fff; cursor: pointer; }
   #status { color: #8a8a8a; min-height: 1.2em; text-align: center; max-width: 90vw; }
   #status.error { color: #e05050; }
@@ -18,7 +18,7 @@
 <main>
   <canvas id="screen" width="640" height="480"></canvas>
   <button id="start">Start</button>
-  <div id="status">Enter is START; Z X A S are A B X Y; C is Z; Q and W are L and R; the arrows are the control pad.</div>
+  <div id="status">Press Enter or the button. Enter is START; Space, Enter or a click go on in a dialogue; Z X A S are A B X Y; C is Z; Q and W are L and R; the arrows are the control pad.</div>
 </main>
 <script type="module">
 import { run } from './soal.js';
@@ -52,6 +52,7 @@ async function start() {
       renderer: query.get('renderer') ?? 'webgl2',
       mute: query.has('mute'),
       frames: Number(query.get('frames')) || 0,
+      record: query.has('record'),
       env,
       log: (line) => {
         report.lines.push(line);
@@ -62,9 +63,22 @@ async function start() {
     });
     report.phase = 'running';
     status.textContent = '';
+    report.heard = handle.state.heard; // ?record: the sound's blocks, as played
+    report.sound = handle.state.sound; // blocks played and dropped, and where the sound ran dry
+    // A computer that cannot draw a frame in a frame's time plays the game slowly, and its sound in pieces.
+    let before = { shown: 0, gaps: 0 };
+    const pace = setInterval(() => {
+      const shown = handle.state.shown, gaps = handle.state.sound.gaps.length;
+      const rate = (shown - before.shown) / 2;
+      const slow = rate > 5 && rate < 54 && gaps - before.gaps > 10;
+      if (!report.waiting) status.textContent = slow ? `This computer runs the game at ${rate.toFixed(0)} of its 60 frames a second: the sound breaks up.` : '';
+      report.slow = slow ? rate : null;
+      before = { shown, gaps };
+    }, 2000);
     const tick = setInterval(() => ((report.shown = handle.state.shown), (report.work = handle.state.work)), 100);
     report.exit = await handle.done;
     clearInterval(tick);
+    clearInterval(pace);
     report.shown = handle.state.shown;
     report.work = handle.state.work;
     report.phase = 'ended';
@@ -78,6 +92,10 @@ async function start() {
 }
 
 button.addEventListener('click', start);
+// Enter starts the page as it starts the game; the key press also lets the page play sound
+window.addEventListener('keydown', (event) => {
+  if ((event.code === 'Enter' || event.code === 'NumpadEnter') && report.phase === 'idle') start();
+});
 if (query.has('auto')) start();
 </script>
 </body>

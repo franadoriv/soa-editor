@@ -263,8 +263,11 @@ class Exit extends Error {
 }
 
 /// The keyboard as the controller, as the port's README has it: Enter START; Z X A S are A B X Y; C is Z;
-/// Q and W are L and R; the arrows the control pad; T F G H the main stick; I J K L the C stick.
-function keyboard(target) {
+/// Q and W are L and R; the arrows the control pad; T F G H the main stick; I J K L the C stick. For someone
+/// who only reads a scene, Space, Enter and a click or a touch on the picture are A as well, which goes on
+/// to the next line of a dialogue (Enter is then START and A at once: the title wants the first, a
+/// dialogue the second).
+function keyboard(target, picture) {
   const held = new Set();
   target.addEventListener('keydown', (e) => {
     held.add(e.code);
@@ -272,9 +275,14 @@ function keyboard(target) {
   });
   target.addEventListener('keyup', (e) => held.delete(e.code));
   target.addEventListener('blur', () => held.clear());
+  picture.addEventListener('pointerdown', (e) => {
+    if (e.button === 0) held.add('Pointer');
+  });
+  for (const end of ['pointerup', 'pointercancel', 'pointerleave']) picture.addEventListener(end, () => held.delete('Pointer'));
   const buttons = [
-    ['KeyZ', 0x0100], ['KeyX', 0x0200], ['KeyA', 0x0400], ['KeyS', 0x0800], ['Enter', 0x1000], ['KeyC', 0x0010],
+    ['KeyZ', 0x0100], ['KeyX', 0x0200], ['KeyA', 0x0400], ['KeyS', 0x0800], ['Enter', 0x1100], ['NumpadEnter', 0x1100], ['KeyC', 0x0010],
     ['KeyW', 0x0020], ['KeyQ', 0x0040], ['ArrowLeft', 0x0001], ['ArrowRight', 0x0002], ['ArrowDown', 0x0004], ['ArrowUp', 0x0008],
+    ['Space', 0x0100], ['Pointer', 0x0100],
   ];
   const axis = (minus, plus) => (held.has(plus) ? 100 : 0) - (held.has(minus) ? 100 : 0);
   return (view, pad) => {
@@ -290,30 +298,52 @@ function keyboard(target) {
   };
 }
 
-/// 32 kHz stereo frames from the game, queued one after another on the page's audio clock.
-function speaker() {
-  let context = null, next = 0;
+/// 32 kHz stereo frames from the game, queued one after another on the page's audio clock. `count` keeps
+/// what a test reads: the blocks played, the ones dropped, and each time the queue ran dry (the frame it
+/// happened at, and the silence in milliseconds). Without a running audio context the page's clock stands
+/// in for the audio clock, so the count is the same with the sound off.
+function speaker(state) {
+  let context = null, next = 0, clock = false;
+  const count = (state.sound = { blocks: 0, dropped: 0, gaps: [] });
   return {
     start() {
       context = new AudioContext({ sampleRate: 32000 });
     },
-    play(samples, count) {
-      if (!context || context.state !== 'running' || count === 0) return;
-      const buffer = context.createBuffer(2, count, 32000);
-      const left = buffer.getChannelData(0), right = buffer.getChannelData(1);
-      for (let k = 0; k < count; k++) {
-        left[k] = samples[2 * k] / 32768;
-        right[k] = samples[2 * k + 1] / 32768;
+    play(samples, frames) {
+      if (frames === 0) return;
+      const running = context && context.state === 'running';
+      const now = running ? context.currentTime : performance.now() / 1000;
+      // the two clocks do not count from the same moment: when the context starts or is suspended (a page
+      // in the background), the queue starts over on the other one
+      if (running !== clock) {
+        clock = running;
+        next = 0;
       }
-      const source = context.createBufferSource();
-      source.buffer = buffer;
-      source.connect(context.destination);
       // behind the clock (a pause, a slow frame): start again a little ahead of it
-      if (next < context.currentTime + 0.02) next = context.currentTime + 0.06;
+      if (next < now + 0.02) {
+        if (count.blocks && count.gaps.length < 2000) count.gaps.push([state.shown, Math.round((now + 0.06 - next) * 1000)]);
+        next = now + 0.06;
+      }
       // too far ahead: the game runs faster than real time, drop what would only add delay
-      if (next > context.currentTime + 0.3) return;
-      source.start(next);
-      next += count / 32000;
+      if (next > now + 0.3) {
+        count.dropped++;
+        return;
+      }
+      count.blocks++;
+      if (state.heard) state.heard.push(samples.slice(0, 2 * frames)); // options.record: what was played, for a test
+      if (running) {
+        const buffer = context.createBuffer(2, frames, 32000);
+        const left = buffer.getChannelData(0), right = buffer.getChannelData(1);
+        for (let k = 0; k < frames; k++) {
+          left[k] = samples[2 * k] / 32768;
+          right[k] = samples[2 * k + 1] / 32768;
+        }
+        const source = context.createBufferSource();
+        source.buffer = buffer;
+        source.connect(context.destination);
+        source.start(next);
+      }
+      next += frames / 32000;
     },
   };
 }
@@ -347,14 +377,14 @@ export async function run(canvas, options = {}) {
   }
   const base = new URL(options.base ?? './', location.href).href;
   const manifest = await (await fetch(base + 'manifest.json')).json();
-  const state = { memory: null, shown: 0, fast: 0, work: 0, log: options.log ?? console.log, stop: false };
+  const state = { memory: null, shown: 0, fast: 0, work: 0, log: options.log ?? console.log, stop: false, heard: options.record ? [] : null };
   const files = new Files(manifest, base);
   const env = { ...manifest.env, ...(options.env ?? {}) };
   const renderer = options.renderer ?? 'webgl2';
   if (renderer === 'software') env.SOAL_GFX = 'soft';
   if (options.mute) env.SOAL_MUTE = '1';
-  const pad = keyboard(window);
-  const sound = speaker();
+  const pad = keyboard(window, canvas);
+  const sound = speaker(state);
   if (!options.mute) sound.start();
   let gl = null;
   if (renderer === 'webgl2') {

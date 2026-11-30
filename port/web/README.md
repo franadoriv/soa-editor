@@ -15,7 +15,9 @@ python3 -m http.server --directory build/web-export/black-moon 8034      # then 
 `--scenes` are the scenes in the export; `--start` is `title` (the default: the logos, the title and its
 menu) or one of the scenes; `--new-game` is the scene the title's New Game starts in
 (`SOAL_NEW_GAME_SCENE`); `--attract` keeps the demos the title plays before it shows, which are left out
-otherwise (`SOAL_ATTRACT=0`).
+otherwise (`SOAL_ATTRACT=0`); `--saves` keeps the title's menu (New Game, Continue), without which START at
+the title begins a new game (`SOAL_SAVES=0`): the browser does not keep the memory card, so there is
+nothing to continue.
 
 An export holds the game's code and the disc files it reads. It is for the owner of the disc, like the port
 itself: keep it under the ignored `build/`, and do not publish it.
@@ -24,9 +26,10 @@ itself: keep it under the ignored `build/`, and do not publish it.
 
 | File | What it is |
 |---|---|
-| `index.html` | the page: a canvas, a Start button, and `window.__soal`, the run's state for a test |
+| `index.html` | the page: a canvas, a Start button (or Enter), and `window.__soal`, the run's state for a test |
 | `soal.js` | the host: the files, the clock, the keyboard, the sound, the frame's pace, and the module's start |
 | `gl.js` | the renderer: `port/host/gfx_gl.c`'s native part in WebGL2 |
+| `export/` | copied into every export: `README.txt`, and for Windows `start-windows.bat` with `serve.ps1`, a server for the folder on that computer only (written without a Windows machine to try it on) |
 
 The exporter adds `guest.wasm`, `manifest.json` (the scenes, the settings of the port and the list of
 files with their sizes), `disc/`, `mod/` (the project's compiled files) and `card-a.raw` (a new memory
@@ -37,6 +40,9 @@ scene. A scene that goes on to one outside the export is named in a note; in the
 which file the game waits for. The page takes `?renderer=software` (the port's own rasterizer, exact
 and several times too slow), `?mute`, `?frames=N`, `?auto` (start without the button; a page may not play
 sound before a click) and any setting of the port (`?SOAL_PAD=900-13000/40:A`).
+
+Space, Enter and a click or a touch on the picture are A as well as their own buttons, to go on in a
+dialogue without knowing the controller's layout.
 
 ## How it runs
 
@@ -75,6 +81,13 @@ serves the export, runs it in a headless Chrome and saves the canvas as PNG file
 a frame in its last line. With `renderer=software` the same frames come from the port's rasterizer, to
 compare the two: on the Black Moon scene they differ only along edges, which WebGL2 draws with 4x MSAA
 and at twice the size.
+
+The sound is tested without speakers. The last line counts the blocks the page played and dropped and the
+times its queue ran dry (`sound.json` has the frame of each and the silence it left); `record=1` also
+writes what the page played to `heard.wav`, to compare with the native build's `SOAL_WAV` for the same
+`SOAL_PAD`: they are the same samples. `sound=1` runs the page's audio context (Chrome itself is muted),
+so that its clock paces the sound as it does for a player. When a computer cannot keep the game's pace
+the page says so: the game runs slowly there and its sound breaks up.
 
 ## What is missing
 

@@ -38,6 +38,8 @@ pub struct Settings {
     pub new_game: String,
     /// Keep the demos the title plays before it shows.
     pub attract: bool,
+    /// Keep the title's menu (New Game, Continue). Without it START at the title begins a new game.
+    pub saves: bool,
 }
 
 /// What stands at the export's folder.
@@ -64,6 +66,7 @@ impl Settings {
             scenes: { let mut own = own; own.sort(); own },
             start: TITLE.into(),
             attract: false,
+            saves: false,
         }
     }
 
@@ -158,6 +161,9 @@ impl Settings {
         ];
         if self.attract {
             v.push("--attract".into());
+        }
+        if self.saves {
+            v.push("--saves".into());
         }
         if let Some(n) = frames {
             v.extend(["--frames".to_owned(), n.to_string()]);
@@ -564,6 +570,10 @@ impl Export {
             ui.label("");
             ui.checkbox(&mut self.settings.attract, "Keep the demos the title plays (a larger export)");
             ui.end_row();
+            ui.label("");
+            ui.checkbox(&mut self.settings.saves, "Saved games: the title's menu, with Continue")
+                .on_hover_text("Without it, START at the title begins a new game. The browser does not keep the memory card between sessions.");
+            ui.end_row();
             ui.label("Destination");
             ui.horizontal(|ui| {
                 ui.add(egui::TextEdit::singleline(&mut self.settings.folder).desired_width(330.0));
@@ -690,7 +700,7 @@ mod tests {
     fn settings(dir: &Path) -> Settings {
         Settings {
             folder: dir.display().to_string(), name: "game".into(), scenes: vec!["me034a".into(), "me034z".into()],
-            start: TITLE.into(), new_game: "me034z".into(), attract: false,
+            start: TITLE.into(), new_game: "me034z".into(), attract: false, saves: false,
         }
     }
 
@@ -712,6 +722,10 @@ mod tests {
         assert_eq!(Settings::load(dir.path()).unwrap(), Some(s.clone()));
         let arguments = s.arguments(Path::new("/p"), Path::new("/d"), Some(600)).join(" ");
         assert!(arguments.contains("--scenes me201a --start title --new-game me201a") && arguments.ends_with("--frames 600"), "{arguments}");
+        assert!(!arguments.contains("--saves"), "an export has no saved games unless asked: {arguments}");
+        s.saves = true;
+        assert!(s.arguments(Path::new("/p"), Path::new("/d"), None).ends_with(&["--saves".to_owned()]));
+        s.saves = false;
         s.name = "../elsewhere".into();
         assert!(s.problem().unwrap().contains("one name"));
     }

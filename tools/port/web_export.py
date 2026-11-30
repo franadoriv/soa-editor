@@ -15,6 +15,8 @@ added. The folder holds the game's code and data, so it is for the owner of the 
     --start      where the export starts: "title" (the default), or one of the scenes, without logos or title
     --new-game   the scene the title's New Game starts in (SOAL_NEW_GAME_SCENE); the game's own is me201a
     --attract    keep the demos the title plays before it shows (their files are large); left out otherwise
+    --saves      keep the title's menu (New Game, Continue); without it START at the title begins a new game
+                 (SOAL_SAVES=0), which suits an export: the browser does not keep the memory card
     --out        the export's folder. A folder that is there is replaced when it is empty or an earlier
                  export (it has manifest.json and guest.wasm); any other folder is refused
 
@@ -155,6 +157,7 @@ def main():
     parser.add_argument("--start", default="title", help="\"title\" or the scene the export starts in")
     parser.add_argument("--new-game", default=OWN_NEW_GAME, help="the scene the title's New Game starts in")
     parser.add_argument("--attract", action="store_true", help="keep the demos the title plays before it shows")
+    parser.add_argument("--saves", action="store_true", help="keep the title's menu with Continue; otherwise START begins a new game")
     parser.add_argument("--out", required=True, type=Path, help="the export's folder; an earlier export there is replaced")
     parser.add_argument("--disc", type=Path, default=ROOT / "build/disc-extract/files", help="the extracted disc's files folder")
     parser.add_argument("--frames", type=int, default=13000, help="retraces to follow each scene for, at most")
@@ -198,6 +201,8 @@ def main():
     title = {"SOAL_PAD": f"600-{TITLE_FRAMES}/150:START,640-{TITLE_FRAMES}/40:A", "SOAL_NEW_GAME_SCENE": new_game}
     if not arguments.attract:
         title["SOAL_ATTRACT"] = "0"
+    if not arguments.saves:
+        title["SOAL_SAVES"] = "0"
     names, _, reached = tracer.run("title", TITLE_FRAMES, title, lambda scene: scene not in ATTRACT)
     if reached != new_game:
         fail(f"the title did not reach New Game in {TITLE_FRAMES} retraces: see {work / 'title.log'}")
@@ -245,6 +250,9 @@ def main():
     for source in sorted((ROOT / "port/web").iterdir()):
         if source.suffix in (".html", ".js"):
             shutil.copyfile(source, out / source.name)
+    # what someone needs to run the folder elsewhere: a launcher for Windows and a note
+    for source in sorted((ROOT / "port/web/export").iterdir()):
+        shutil.copyfile(source, out / source.name)
     shutil.copyfile(module, out / "guest.wasm")
     env = {"SOAL_DISC": "disc/files", "SOAL_DOL": "disc/sys/main.dol", "SOAL_SCT_DIR": "mod", "SOAL_CARD": "card-a.raw"}
     if start != "title":
@@ -253,6 +261,8 @@ def main():
         env["SOAL_NEW_GAME_SCENE"] = new_game
     if not arguments.attract:
         env["SOAL_ATTRACT"] = "0"
+    if not arguments.saves:
+        env["SOAL_SAVES"] = "0"
     manifest = {"scenes": scenes, "start": start, "new_game": new_game, "env": env, "files": files}
     (out / "manifest.json").write_text(json.dumps(manifest, indent=1) + "\n", encoding="utf-8")
 

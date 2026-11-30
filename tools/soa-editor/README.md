@@ -109,6 +109,8 @@ now, the web: a folder with a page that runs the PC port in a browser, drawn by 
   title;
 - **the scene New Game starts in**, in place of the game's first one;
 - whether to keep **the demos the title plays** before it shows, which make the export larger;
+- **saved games**: with it the title keeps its menu (New Game, Continue); without it, which is how an export
+  starts out, START at the title begins a new game, since the browser does not keep the memory card;
 - **the destination folder and the folder's name**. A folder that is there is replaced when it is empty or
   an earlier export; a folder with anything else in it is refused.
 
