@@ -1,6 +1,5 @@
-//! The editor's workspace: panels in four docks around the documents (left, upper right, lower right,
-//! bottom), as the big engines' editors have them. A panel is a tab of a dock; a right click on its tab moves it to another dock or closes it, and
-//! the View menu brings it back. The layout is kept between runs (eframe's storage).
+//! Workspace docks on both sides and below the documents. Right-click a panel tab to move or close
+//! it. The View menu reopens panels and eframe persists the layout between runs.
 
 use crate::theme;
 use eframe::egui::{self, Align2, Color32, CornerRadius, FontId, Rect, RichText, Sense};
@@ -25,9 +24,9 @@ impl Panel {
 
     pub fn title(self) -> &'static str {
         match self {
-            Panel::Content => "Content",
-            Panel::Outliner => "Outliner",
-            Panel::Details => "Details",
+            Panel::Content => "Library",
+            Panel::Outliner => "Hierarchy",
+            Panel::Details => "Inspector",
             Panel::Output => "Output",
             Panel::Problems => "Problems",
         }
@@ -46,9 +45,9 @@ impl Panel {
     /// The dock a panel goes back to.
     fn home(self) -> Dock {
         match self {
-            Panel::Content => Dock::Left,
-            Panel::Outliner => Dock::Right,
-            Panel::Details => Dock::RightLower,
+            Panel::Content => Dock::Bottom,
+            Panel::Outliner => Dock::Left,
+            Panel::Details => Dock::Right,
             Panel::Output | Panel::Problems => Dock::Bottom,
         }
     }
@@ -57,6 +56,7 @@ impl Panel {
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub enum Dock {
     Left,
+    LeftLower,
     /// The right side's upper part, or all of it when the lower part is empty.
     Right,
     RightLower,
@@ -64,7 +64,7 @@ pub enum Dock {
 }
 
 impl Dock {
-    pub const ALL: [Dock; 4] = [Dock::Left, Dock::Right, Dock::RightLower, Dock::Bottom];
+    pub const ALL: [Dock; 5] = [Dock::Left, Dock::Right, Dock::RightLower, Dock::Bottom, Dock::LeftLower];
 
     fn index(self) -> usize {
         match self {
@@ -72,12 +72,14 @@ impl Dock {
             Dock::Right => 1,
             Dock::RightLower => 2,
             Dock::Bottom => 3,
+            Dock::LeftLower => 4,
         }
     }
 
     pub fn name(self) -> &'static str {
         match self {
-            Dock::Left => "left",
+            Dock::Left => "upper left",
+            Dock::LeftLower => "lower left",
             Dock::Right => "upper right",
             Dock::RightLower => "lower right",
             Dock::Bottom => "bottom",
@@ -86,7 +88,7 @@ impl Dock {
 }
 
 /// A dock's tabs, in order, and the one shown.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Stack {
     pub tabs: Vec<Panel>,
     pub active: usize,
@@ -95,16 +97,19 @@ pub struct Stack {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Layout {
     docks: [Stack; 4],
+    #[serde(default)]
+    left_lower: Stack,
 }
 
 impl Default for Layout {
     fn default() -> Self {
         Layout {
+            left_lower: Stack::default(),
             docks: [
-                Stack { tabs: vec![Panel::Content], active: 0 },
                 Stack { tabs: vec![Panel::Outliner], active: 0 },
                 Stack { tabs: vec![Panel::Details], active: 0 },
-                Stack { tabs: vec![Panel::Output, Panel::Problems], active: 0 },
+                Stack::default(),
+                Stack { tabs: vec![Panel::Content, Panel::Output, Panel::Problems], active: 0 },
             ],
         }
     }
@@ -118,7 +123,11 @@ pub enum TabEvent {
 
 impl Layout {
     pub fn stack(&self, d: Dock) -> &Stack {
-        &self.docks[d.index()]
+        if d == Dock::LeftLower { &self.left_lower } else { &self.docks[d.index()] }
+    }
+
+    fn stack_mut(&mut self, d: Dock) -> &mut Stack {
+        if d == Dock::LeftLower { &mut self.left_lower } else { &mut self.docks[d.index()] }
     }
 
     pub fn where_is(&self, p: Panel) -> Option<Dock> {
@@ -131,7 +140,7 @@ impl Layout {
     }
 
     pub fn close(&mut self, p: Panel) {
-        for s in &mut self.docks {
+        for s in self.docks.iter_mut().chain([&mut self.left_lower]) {
             if let Some(k) = s.tabs.iter().position(|t| *t == p) {
                 s.tabs.remove(k);
                 if s.active >= k && s.active > 0 {
@@ -144,7 +153,7 @@ impl Layout {
     /// Show a panel: in its dock if it is in one, else back in its home dock; it becomes the dock's tab shown.
     pub fn open(&mut self, p: Panel) {
         let d = self.where_is(p).unwrap_or(p.home());
-        let s = &mut self.docks[d.index()];
+        let s = self.stack_mut(d);
         if !s.tabs.contains(&p) {
             s.tabs.push(p);
         }
@@ -153,7 +162,7 @@ impl Layout {
 
     pub fn move_to(&mut self, p: Panel, d: Dock) {
         self.close(p);
-        let s = &mut self.docks[d.index()];
+        let s = self.stack_mut(d);
         s.tabs.push(p);
         s.active = s.tabs.len() - 1;
     }
@@ -170,10 +179,22 @@ impl Layout {
         }
     }
 
-    /// A layout read back from storage, with every panel at most once.
+    /// Recognize the original four-dock arrangement when loading an existing workspace.
+    pub fn is_legacy_default(&self) -> bool {
+        if self.left_lower.tabs == [Panel::Content] && self.docks[0].tabs == [Panel::Outliner] && self.docks[1].tabs == [Panel::Details] && self.docks[2].tabs.is_empty() && self.docks[3].tabs == [Panel::Output, Panel::Problems] {
+            return true;
+        }
+        self.left_lower.tabs.is_empty()
+            && self.docks[0].tabs == [Panel::Content]
+            && self.docks[1].tabs == [Panel::Outliner]
+            && self.docks[2].tabs == [Panel::Details]
+            && self.docks[3].tabs == [Panel::Output, Panel::Problems]
+    }
+
+    /// Keep each panel at most once when restoring a layout.
     pub fn sane(mut self) -> Self {
         let mut seen = Vec::new();
-        for s in &mut self.docks {
+        for s in self.docks.iter_mut().chain([&mut self.left_lower]) {
             s.tabs.retain(|p| {
                 let new = !seen.contains(p);
                 seen.push(*p);
@@ -271,19 +292,19 @@ mod tests {
     #[test]
     fn panels_move_close_and_come_back() {
         let mut l = Layout::default();
-        assert_eq!(l.where_is(Panel::Details), Some(Dock::RightLower));
+        assert_eq!(l.where_is(Panel::Details), Some(Dock::Right));
         l.move_to(Panel::Details, Dock::Bottom);
         assert_eq!((l.where_is(Panel::Details), l.active(Dock::Bottom)), (Some(Dock::Bottom), Some(Panel::Details)));
-        assert_eq!(l.active(Dock::RightLower), None);
+        assert_eq!(l.active(Dock::Right), None);
         l.close(Panel::Details);
         assert_eq!(l.where_is(Panel::Details), None);
         l.open(Panel::Details);
-        assert_eq!(l.where_is(Panel::Details), Some(Dock::RightLower));
+        assert_eq!(l.where_is(Panel::Details), Some(Dock::Right));
         l.toggle(Panel::Output);
         assert_eq!((l.where_is(Panel::Output), l.active(Dock::Bottom)), (None, Some(Panel::Problems)));
         // a stored layout that names a panel twice keeps the first
         let mut twice = Layout::default();
-        twice.docks[1].tabs.push(Panel::Content);
+        twice.left_lower.tabs.push(Panel::Outliner);
         assert_eq!(twice.sane(), Layout::default());
     }
 }

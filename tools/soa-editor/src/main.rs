@@ -3,14 +3,21 @@
 //! It reads an extracted disc at run time and shows its contents on screen; it never writes game content
 //! to disk. Headless modes (`--check`, `--dump`) give tests and scripts the same view without a window.
 
+mod actor_scripts;
+mod dialogues;
 mod aklz;
+mod assets;
 mod app;
+mod file_browser;
+mod library;
 mod disc;
 mod dol;
+mod export;
 mod fbx;
 mod fbx_export;
 mod gpu;
 mod gvr;
+mod inspector;
 mod map_file;
 mod models_cli;
 mod models_view;
@@ -19,9 +26,11 @@ mod ninja;
 mod paths;
 mod play;
 mod project;
+mod project_manager;
 mod render;
 mod scene;
 mod scene_view;
+mod settings;
 mod script_edit;
 mod script_help;
 mod sct;
@@ -42,8 +51,6 @@ const USAGE: &str = "usage: soa-editor [--root DIR] [--project DIR] [--open FILE
        soa-editor [--root DIR] [--project DIR] --scene SCENE [--object ID]
                                                   open the editor on a scene's map (me101b) with every
                                                   object in place; --object selects one (4113)
-       --split side|stacked|none                  with either: the documents in two panes (scripts, and
-                                                  the map of the script shown), or in one
        soa-editor --project-build DIR             compile every Lua script of a project to DIR/build
        soa-editor [--root DIR] [--project DIR] --play SCENE
                                                   compile the project and start the PC port in SCENE
@@ -103,7 +110,6 @@ fn main() -> ExitCode {
     let mut run = false;
     let mut scene: Option<String> = None;
     let mut object: Option<u32> = None;
-    let mut split: Option<String> = None;
     let mut texts = false;
     let mut play_scene: Option<String> = None;
     let mut args = std::env::args().skip(1);
@@ -120,7 +126,6 @@ fn main() -> ExitCode {
             "--edit" => edit = true,
             "--scene" => scene = args.next(),
             "--object" => object = args.next().and_then(|v| v.parse().ok()),
-            "--split" => split = args.next(),
             "--texts" => {
                 edit = true;
                 texts = true;
@@ -340,7 +345,7 @@ fn main() -> ExitCode {
             None => check_all(&files),
         };
     }
-    app::run(located, open, goto, project, edit, run, scene.map(|s| (s, object)), split, texts)
+    app::run(located, root.is_some(), open, goto, project, edit, run, scene.map(|s| (s, object)), texts)
 }
 
 /// Compile a project's scripts and, with the disc's files folder, write its changed maps.
@@ -511,8 +516,20 @@ fn lua_one(files: &Path, name: &str) -> ExitCode {
 fn lua_compile(input: &str, output: &str) -> ExitCode {
     let result = std::fs::read_to_string(input)
         .map_err(|e| format!("{input}: {e}"))
-        .and_then(|src| sct::lua_compile::compile(&src))
-        .and_then(|doc| sct::lua::assemble(&doc))
+        .and_then(|src| {
+            let path = Path::new(input);
+            let dir = path.with_extension("actors");
+            let modules = actor_scripts::files(&dir)?;
+            let text = actor_scripts::expand(&src, &modules)?;
+            let texts_path = path.with_extension("texts.json");
+            let texts = match std::fs::read_to_string(&texts_path) {
+                Ok(json) => sct::messages::Texts::from_json(&json)?,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Default::default(),
+                Err(e) => return Err(format!("{}: {e}", texts_path.display())),
+            };
+            sct::messages::compile(&text, &texts)
+                .map_err(|e| actor_scripts::diagnostic(&text, &e, &modules))
+        })
         .and_then(|bytes| {
             let path = paths::output_path(output)?;
             std::fs::write(&path, &bytes).map_err(|e| e.to_string())?;

@@ -11,6 +11,7 @@
 #ifndef PORT_GFX_H
 #define PORT_GFX_H
 
+#include <stddef.h>
 #include <stdint.h>
 
 #include "port_host.h"
@@ -96,7 +97,6 @@ typedef struct GfxBinding {
 typedef struct GfxState {
     unsigned stage_count, cull;
     GfxStage stage[16];
-    GfxBinding map[8];
     float coord_scale[8][2];
     unsigned coords_used;                 /* bit per texture coordinate a stage reads */
     int left, top, right, bottom;         /* the scissor box, right and bottom exclusive */
@@ -110,6 +110,7 @@ typedef struct GfxState {
     float fog_a, fog_c;
     uint32_t fog_magnitude;
     uint32_t epoch;                       /* the texture epoch the bindings were made in */
+    GfxBinding map[8];
 } GfxState;
 
 extern GfxState gfx_state;
@@ -124,6 +125,27 @@ void gfx_gl_flush(void);
 void gfx_gl_clear(int left, int top, int width, int height);
 void gfx_gl_read(int left, int top, int width, int height, int depth); /* into gfx.color (and gfx.depth) */
 void gfx_gl_present(int left, int top, int width, int height);
+
+#if defined(__wasi__) || defined(SOAL_NATIVE_GL)
+/* Native renderer inputs. The state prefix contains no pointers. */
+#define GFX_GL_STATE_BYTES (offsetof(GfxState, epoch) + sizeof(uint32_t))
+typedef struct GfxGlTexture {
+    uint32_t pixels, width, height, version, name, gpu_version;
+    uint8_t wrap_s, wrap_t, linear;
+} GfxGlTexture;
+
+typedef struct GfxGlState {
+    uint8_t state[GFX_GL_STATE_BYTES];
+    int32_t tev_register[4][4], tev_konst[4][4];
+    uint32_t viewport[6];
+    GfxGlTexture texture[8];
+} GfxGlState;
+
+typedef struct GfxGlRect { int32_t left, top, width, height; } GfxGlRect;
+
+void gfx_gl_apply(void);
+void gfx_gl_submit(const GfxVertex *vertices, unsigned count);
+#endif
 
 /* gfx_draw.c */
 unsigned gfx_vertex_size(unsigned format);

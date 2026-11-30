@@ -1,12 +1,14 @@
-//! The editor window, laid out as the big engines' editors are: a menu bar and a toolbar; docks of panels
-//! (Content, Outliner, Details, Output, Problems; `workspace.rs`) around the open documents (a script, as
-//! its listing or its Lua source; the scene's map; a model file); a status bar. The documents can be split
-//! in two panes, scripts in one and the map or model in the other, with the map of the script shown loaded
-//! beside it. The layout, the project and the open documents are kept between runs (eframe's storage).
+//! The editor window, laid out as the engines' editors are (Godot's above all). One scene is open at a
+//! time, and it is made of what the game loads for it: its map, its script and its dialogues. The bar at
+//! the top has the menus, the workspaces of the main screen (Scene, Script, Dialogs, and Models for the
+//! model viewer) and Save, Compile, Play and Stop. Docks of panels (`workspace.rs`) stand around the main
+//! screen: Hierarchy (the scene's objects), Inspector (what is selected, `inspector.rs`), Library, Output
+//! and Problems. The layout, the project and the open scene are kept between runs (eframe's storage).
 
-use crate::paths;
+use crate::inspector;
+use crate::paths::{self, tidy};
 use crate::project::{Entry, Origin, Project, Saved};
-use crate::scene_view::SceneAction;
+use crate::scene_view::{Outline, Subject};
 use crate::script_edit::{Action, LuaEditor};
 use crate::sct::{
     self,
@@ -32,25 +34,39 @@ fn wgpu_options() -> eframe::egui_wgpu::WgpuConfiguration {
     eframe::egui_wgpu::WgpuConfiguration { wgpu_setup: WgpuSetup::CreateNew(setup), ..Default::default() }
 }
 
+/// The editor's icon (`assets/icon.png`), for its window and, on macOS, the Dock.
+fn icon() -> Option<egui::IconData> {
+    let mut reader = png::Decoder::new(&include_bytes!("../assets/icon.png")[..]).read_info().ok()?;
+    let mut rgba = vec![0; reader.output_buffer_size()];
+    let frame = reader.next_frame(&mut rgba).ok()?;
+    rgba.truncate(frame.buffer_size());
+    (frame.color_type == png::ColorType::Rgba && frame.bit_depth == png::BitDepth::Eight)
+        .then(|| egui::IconData { rgba, width: frame.width, height: frame.height })
+}
+
 /// The key of the editor's state in eframe's storage.
 const STORE: &str = "workspace";
 
 pub fn run(
     located: Result<PathBuf, String>,
+    root_given: bool,
     open: Option<String>,
     goto: Option<usize>,
     project: Option<PathBuf>,
     edit: bool,
     run: bool,
     scene: Option<(String, Option<u32>)>,
-    split: Option<String>,
     texts: bool,
 ) -> ExitCode {
+    let mut viewport = egui::ViewportBuilder::default()
+        .with_inner_size([1440.0, 820.0])
+        .with_maximized(true)
+        .with_title("Skies of Arcadia Legends editor");
+    if let Some(icon) = icon() {
+        viewport = viewport.with_icon(icon);
+    }
     let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default()
-            .with_inner_size([1440.0, 820.0])
-            .with_maximized(true)
-            .with_title("Skies of Arcadia Legends editor"),
+        viewport,
         wgpu_options: wgpu_options(),
         ..Default::default()
     };
@@ -60,14 +76,16 @@ pub fn run(
         Box::new(move |cc| {
             theme::apply(&cc.egui_ctx);
             let stored: Stored = cc.storage.and_then(|s| eframe::get_value(s, STORE)).unwrap_or_default();
+            // without --root: the disc folder chosen in the window last time, while it is still there
+            let remembered = stored.root.as_deref().filter(|_| !root_given).and_then(|r| paths::locate(Some(Path::new(r))).ok());
+            let located = remembered.map_or(located, Ok);
+            // as Unity's Hub and Godot do: the projects first, unless the command line says what to open
+            let choose = project.is_none() && open.is_none() && scene.is_none() && !run;
             let mut app = App::new(located, project, stored);
-            match split.as_deref() {
-                Some("side") => app.set_split(Split::SideBySide),
-                Some("stacked") => app.set_split(Split::Stacked),
-                Some("none") => app.set_split(Split::None),
-                Some(other) => app.fail(format!("--split {other}: side, stacked or none")),
-                None => {}
+            if choose {
+                app.show_manager(false);
             }
+            cc.egui_ctx.set_zoom_factor(f32::from(app.ui_scale) / 100.0);
             // the 3D views draw on the graphics card, unless SOA_EDITOR_CPU asks for the CPU renderer
             if let Some(state) = cc.wgpu_render_state.as_ref()
                 && std::env::var_os("SOA_EDITOR_CPU").is_none()
@@ -80,15 +98,14 @@ pub fn run(
             if let Some(name) = open {
                 app.open_named(&name, edit, goto);
                 if texts && app.script().is_some() {
-                    app.show_message(app.active, 0);
+                    app.show_message(0);
                 }
             }
             if run {
                 app.play();
             }
             if let Some((stem, object)) = &scene {
-                app.open_script(stem, true, true);
-                app.show_scene(stem, *object);
+                app.open_scene(stem, *object);
             }
             Ok(Box::new(app))
         }),
@@ -106,52 +123,76 @@ pub fn run(
 #[derive(Serialize, Deserialize)]
 #[serde(default)]
 struct Stored {
+    ui_scale: u16,
     layout: Layout,
+    /// The disc's files folder, the mod project, and the projects opened before (most recent first).
+    root: Option<String>,
     project: Option<String>,
-    documents: Vec<StoredDoc>,
-    active: usize,
+    recent: Vec<String>,
+    /// The scene open, the model file open, and what the main screen showed.
+    scene: Option<String>,
+    models: Option<String>,
+    workspace: Workspace,
     content: ContentKind,
     /// Grows with Reset layout: the docks' ids, so that they forget their sizes.
     panel_salt: u32,
-    split: Split,
-    map_beside: bool,
 }
 
 impl Default for Stored {
     fn default() -> Self {
         Stored {
+            ui_scale: 100,
             layout: Layout::default(),
+            root: None,
             project: None,
-            documents: Vec::new(),
-            active: 0,
+            recent: Vec::new(),
+            scene: None,
+            models: None,
+            workspace: Workspace::default(),
             content: ContentKind::default(),
             panel_salt: 0,
-            split: Split::default(),
-            map_beside: true,
         }
     }
 }
 
-/// The document area: one pane, or two (scripts in the first; the scene and the model file in the second)
-/// side by side or one above the other.
-#[derive(Serialize, Deserialize, Default, PartialEq, Eq, Clone, Copy)]
-enum Split {
+/// What the main screen shows: one of the three views of the open scene (its map with every object, its
+/// script, its dialogues), or the model viewer.
+#[derive(Serialize, Deserialize, Default, PartialEq, Eq, Clone, Copy, Debug)]
+enum Workspace {
     #[default]
-    None,
-    SideBySide,
-    Stacked,
+    Scene,
+    Script,
+    Dialogs,
+    Models,
 }
 
-#[derive(Serialize, Deserialize)]
-enum StoredDoc {
-    Script { stem: String, lua: bool },
-    Scene { stem: String },
-    Models { file: String },
+impl Workspace {
+    const ALL: [Workspace; 4] = [Workspace::Scene, Workspace::Script, Workspace::Dialogs, Workspace::Models];
+
+    fn label(self) -> &'static str {
+        match self {
+            Workspace::Scene => "🗺 Scene",
+            Workspace::Script => "📜 Script",
+            Workspace::Dialogs => "💬 Dialogs",
+            Workspace::Models => "📦 Models",
+        }
+    }
+
+    fn tip(self) -> &'static str {
+        match self {
+            Workspace::Scene => "the scene's map, with every object where the game places it",
+            Workspace::Script => "the scene's script: its Lua source, and each object's interaction",
+            Workspace::Dialogs => "the scene's dialogues: the messages its script shows",
+            Workspace::Models => "the model viewer: a model file's models and motions",
+        }
+    }
 }
 
 #[derive(Serialize, Deserialize, Default, PartialEq, Eq, Clone, Copy)]
 enum ContentKind {
     #[default]
+    Library,
+    Files,
     Scripts,
     Models,
 }
@@ -193,16 +234,19 @@ struct ListingDoc {
     listing: Listing,
 }
 
+/// How the Script workspace shows the script.
 #[derive(PartialEq, Clone, Copy)]
 enum View {
-    Listing,
+    /// The whole script: its Lua source.
     Lua,
-    /// The messages, apart from the Lua text (`sct::messages`).
-    Texts,
+    /// One object's interaction: its event block, by itself.
+    Actors,
+    /// The compiled script, word by word (read when first asked for).
+    Listing,
 }
 
-/// An open script: its listing (from the project's compiled SCT when there is one), its Lua source once
-/// asked for, the view shown, and the listing's selection.
+/// The open scene's script: its Lua source (with its messages), how the Script workspace shows it, and
+/// its compiled listing once asked for, with the listing's selection.
 struct ScriptDoc {
     stem: String,
     view: View,
@@ -213,33 +257,33 @@ struct ScriptDoc {
     selected: Option<usize>,
     scroll_to: Option<usize>,
     back: Vec<usize>,
-    /// The Texts tab: the message selected, the filter, the id being typed for it, a scroll to it.
-    text_sel: Option<usize>,
-    text_filter: String,
-    text_id: String,
-    text_scroll: bool,
+    dialogues: crate::dialogues::DialogueEditor,
+    actors: crate::actor_scripts::ActorView,
 }
 
-enum Document {
-    Script(Box<ScriptDoc>),
-    /// The scene open in `App::scene`.
-    Scene,
-    /// The model file open in `App::models`.
-    Models,
+/// A scene to show: the workspace, and an object to select in it.
+#[derive(Clone)]
+struct Target {
+    stem: String,
+    workspace: Workspace,
+    object: Option<u32>,
 }
 
-struct Tab {
-    doc: Document,
-    /// Opened by a single click in Content: the next single click opens its script in this tab instead.
-    preview: bool,
+/// What waits while the open scene's unsaved changes are saved or discarded.
+enum Leave {
+    Close,
+    Open(Target),
 }
 
-#[derive(PartialEq, Clone, Copy)]
-enum Kind {
-    Listing,
-    Lua,
-    Scene,
-    Models,
+/// What a click in the Inspector asks for.
+enum Ask {
+    Script,
+    Dialogs,
+    Interaction(u32),
+    NewInteraction(u32),
+    AddBlock { id: u32, from: u32, flag: Option<(usize, usize)> },
+    Message(usize),
+    Line(usize),
 }
 
 /// A line of the Problems panel and where a click goes.
@@ -248,30 +292,34 @@ struct Problem {
     text: String,
     /// Open this script's Lua at this line.
     lua: Option<(String, Option<usize>)>,
-    /// Show this row of the active listing.
+    /// Show this row of the listing.
     row: Option<usize>,
 }
 
 enum ContentAction {
     Restore,
-    Preview,
-    Lua,
+    Script,
     Listing,
     Map,
     Play,
 }
 
 struct App {
+    /// The Project Manager, while it is shown in place of the editor, and whether there is an editor to
+    /// go back to (not when the editor has just started); the projects opened before.
+    manager: Option<crate::project_manager::Manager>,
+    manager_back: bool,
+    recent: Vec<PathBuf>,
+    settings: Option<crate::settings::SettingsDialog>,
+    /// The Export window, while it is open.
+    export: Option<crate::export::Export>,
+    ui_scale: u16,
     layout: Layout,
     panel_salt: u32,
-    tabs: Vec<Tab>,
-    active: usize,
-    /// The split of the document area, the document each pane shows, and whether the map of the script
-    /// shown is loaded into the second pane (`beside_for`: the script it was loaded for).
-    split: Split,
-    shown: [Option<usize>; 2],
-    map_beside: bool,
-    beside_for: Option<String>,
+    /// What the main screen shows.
+    workspace: Workspace,
+    /// The script of the open scene. One scene is open at a time; its map is in `scene`.
+    doc: Option<Box<ScriptDoc>>,
     models: crate::models_view::ModelsState,
     scene: crate::scene_view::SceneState,
     root_input: String,
@@ -282,6 +330,10 @@ struct App {
     entries: Vec<Entry>,
     content: ContentKind,
     content_filter: String,
+    browser: crate::file_browser::Browser,
+    library: crate::library::Library,
+    /// In the Script workspace, the Hierarchy lists the script's labels instead of the scene's objects.
+    script_outline: bool,
     /// The name being typed for a new script, and for a new scene the scene whose map it uses.
     new_name: Option<(String, String)>,
     label_filter: String,
@@ -303,8 +355,9 @@ struct App {
     /// How much of the port's log has been read into Output, and when.
     port_log: u64,
     port_log_read: Instant,
-    /// A document whose unsaved changes wait for a decision before it closes; the window, likewise.
-    closing: Option<usize>,
+    /// The scene's unsaved changes wait for a decision before it closes or another opens; the window,
+    /// likewise.
+    leaving: Option<Leave>,
     /// A script to restore to the disc's version (or to delete, if new), once confirmed.
     restoring: Option<String>,
     quitting: bool,
@@ -313,11 +366,11 @@ struct App {
     help_window: bool,
     /// The scene's last status message, already logged.
     scene_status: Option<(bool, String)>,
-    /// The Lua documents' text editor on Windows (Monaco), why it is not used, and where the Lua document
-    /// shown this frame wants it (its area, its document).
+    /// The Lua text editor on Windows (Monaco), why it is not used, and where the script shown this frame
+    /// wants it.
     monaco: Option<crate::monaco::Monaco>,
     monaco_off: Option<String>,
-    monaco_slot: Option<(egui::Rect, usize)>,
+    monaco_slot: Option<egui::Rect>,
     /// SOA_MONACO_DEMO was acted on (suggest, signature, hover, trace: for the editor's captures).
     monaco_demo: bool,
 }
@@ -350,28 +403,6 @@ pub(crate) fn color(style: Style) -> Color32 {
     }
 }
 
-/// A path without `.` and `..` (the defaults are made from the crate's folder), for showing.
-fn tidy(p: &Path) -> PathBuf {
-    use std::path::Component;
-    let mut out = PathBuf::new();
-    for c in p.components() {
-        match c {
-            Component::CurDir => {}
-            Component::ParentDir if matches!(out.components().next_back(), Some(Component::Normal(_))) => {
-                out.pop();
-            }
-            c => out.push(c),
-        }
-    }
-    out
-}
-
-/// A path in the Details: its name, and the whole path dim, cut to the panel's width (the whole of it on hover).
-fn path_label(ui: &mut egui::Ui, what: &str, p: &str) {
-    ui.label(what);
-    ui.add(egui::Label::new(RichText::new(p).small().color(theme::TEXT_DIM)).truncate()).on_hover_text(p);
-}
-
 /// The labels of a script's Lua text (`::name::`), with their lines (1-based).
 fn lua_labels(text: &str) -> Vec<(usize, String)> {
     text.lines()
@@ -388,17 +419,15 @@ impl ScriptDoc {
     fn new(stem: String) -> Self {
         ScriptDoc {
             stem,
-            view: View::Listing,
+            view: View::Lua,
             listing: None,
             note: None,
             editor: None,
             selected: None,
             scroll_to: None,
             back: Vec::new(),
-            text_sel: None,
-            text_filter: String::new(),
-            text_id: String::new(),
-            text_scroll: false,
+            dialogues: Default::default(),
+            actors: Default::default(),
         }
     }
 
@@ -418,15 +447,18 @@ impl ScriptDoc {
 impl App {
     fn new(located: Result<PathBuf, String>, project: Option<PathBuf>, stored: Stored) -> Self {
         let project = tidy(&project.or_else(|| stored.project.as_ref().map(PathBuf::from)).unwrap_or_else(Project::default_root));
+        let legacy = stored.layout.is_legacy_default();
         let mut app = App {
-            layout: stored.layout.clone().sane(),
+            manager: None,
+            manager_back: false,
+            recent: stored.recent.iter().map(|p| tidy(Path::new(p))).collect(),
+            settings: None,
+            export: None,
+            ui_scale: stored.ui_scale.clamp(75, 175),
+            layout: if legacy { Layout::default() } else { stored.layout.clone().sane() },
             panel_salt: stored.panel_salt,
-            tabs: Vec::new(),
-            active: 0,
-            split: stored.split,
-            shown: [None; 2],
-            map_beside: stored.map_beside,
-            beside_for: None,
+            workspace: Workspace::Scene,
+            doc: None,
             models: crate::models_view::ModelsState::new(),
             scene: Default::default(),
             root_input: String::new(),
@@ -434,8 +466,11 @@ impl App {
             project_input: project.display().to_string(),
             project: Project::new(project),
             entries: Vec::new(),
-            content: stored.content,
+            content: if legacy { ContentKind::Library } else { stored.content },
             content_filter: String::new(),
+            browser: Default::default(),
+            library: Default::default(),
+            script_outline: false,
             new_name: None,
             label_filter: String::new(),
             show_text_labels: true,
@@ -451,7 +486,7 @@ impl App {
             trace_read: None,
             port_log: 0,
             port_log_read: Instant::now(),
-            closing: None,
+            leaving: None,
             restoring: None,
             quitting: false,
             may_quit: false,
@@ -463,44 +498,40 @@ impl App {
             monaco_slot: None,
             monaco_demo: false,
         };
+        app.scene.project_root=app.project.root.clone();
+        if app.project.root.is_dir() {
+            crate::project_manager::Manager::opened(&mut app.recent, &app.project.root);
+        }
         match located {
             Ok(dir) => app.set_root(dir),
             Err(e) => app.fail(e),
         }
         app.report(Level::Info, format!("project: {}", app.project.root.display()));
-        // the documents open when the editor last closed
-        for d in &stored.documents {
-            match d {
-                StoredDoc::Script { stem, lua } => app.open_script(stem, *lua, true),
-                StoredDoc::Scene { stem } => app.show_scene(stem, None),
-                StoredDoc::Models { file } => app.open_model(file),
-            }
+        // the scene and the model file open when the editor last closed
+        if let Some(file) = &stored.models {
+            app.open_model(file);
         }
-        app.active = stored.active.min(app.tabs.len().saturating_sub(1));
+        if let Some(stem) = &stored.scene {
+            app.load(stem);
+        }
+        if app.has(stored.workspace) {
+            app.workspace = stored.workspace;
+        }
         app
     }
 
     fn stored(&self) -> Stored {
-        let documents = self
-            .tabs
-            .iter()
-            .filter_map(|t| match &t.doc {
-                Document::Script(d) => Some(StoredDoc::Script { stem: d.stem.clone(), lua: d.view == View::Lua }),
-                Document::Scene => self.scene.scene.clone().map(|stem| StoredDoc::Scene { stem }),
-                Document::Models => {
-                    (!self.models.file_name().is_empty()).then(|| StoredDoc::Models { file: self.models.file_name().to_string() })
-                }
-            })
-            .collect();
         Stored {
+            ui_scale: self.ui_scale,
             layout: self.layout.clone(),
+            root: (!self.files.is_empty()).then(|| self.root_input.clone()),
             project: Some(self.project.root.display().to_string()),
-            documents,
-            active: self.active,
+            recent: self.recent.iter().map(|p| p.display().to_string()).collect(),
+            scene: self.current().map(str::to_owned),
+            models: (!self.models.file_name().is_empty()).then(|| self.models.file_name().to_string()),
+            workspace: self.workspace,
             content: self.content,
             panel_salt: self.panel_salt,
-            split: self.split,
-            map_beside: self.map_beside,
         }
     }
 
@@ -521,6 +552,7 @@ impl App {
 
     fn set_root(&mut self, dir: PathBuf) {
         let dir = tidy(&dir);
+        self.browser.reset();
         self.root_input = dir.display().to_string();
         crate::script_help::load_game(&dir);
         self.models.set_root(&dir);
@@ -536,6 +568,8 @@ impl App {
 
     fn refresh(&mut self) {
         self.entries = self.project.library(&self.files);
+        self.library.refresh(&self.project,self.models.root(),&self.entries,self.models.files());
+        self.browser.refresh();
     }
 
     fn entry(&self, stem: &str) -> Option<Entry> {
@@ -547,70 +581,60 @@ impl App {
         self.files.first().and_then(|p| p.parent()?.parent()).map(Path::to_path_buf)
     }
 
-    // ----- documents
+    // ----- the open scene
 
-    fn tab(&self) -> Option<&Tab> {
-        self.tabs.get(self.active)
+    /// The scene open: its script's name, else its map's.
+    fn current(&self) -> Option<&str> {
+        self.doc.as_ref().map(|d| d.stem.as_str()).or(self.scene.scene.as_deref())
     }
 
-    fn kind(&self) -> Option<Kind> {
-        Some(match &self.tab()?.doc {
-            Document::Script(d) if d.view == View::Lua && d.editor.is_some() => Kind::Lua,
-            Document::Script(_) => Kind::Listing,
-            Document::Scene => Kind::Scene,
-            Document::Models => Kind::Models,
-        })
+    fn is_open(&self, stem: &str) -> bool {
+        self.current().is_some_and(|s| s.eq_ignore_ascii_case(stem))
+    }
+
+    /// Whether a workspace has something to show.
+    fn has(&self, w: Workspace) -> bool {
+        match w {
+            Workspace::Scene => self.scene.scene.is_some(),
+            Workspace::Script | Workspace::Dialogs => self.doc.is_some(),
+            Workspace::Models => true,
+        }
     }
 
     fn script(&self) -> Option<&ScriptDoc> {
-        match &self.tab()?.doc {
-            Document::Script(d) => Some(d),
-            _ => None,
-        }
+        self.doc.as_deref()
     }
 
     fn script_mut(&mut self) -> Option<&mut ScriptDoc> {
-        match &mut self.tabs.get_mut(self.active)?.doc {
-            Document::Script(d) => Some(d),
-            _ => None,
-        }
+        self.doc.as_deref_mut()
     }
 
-    fn find_script(&self, stem: &str) -> Option<usize> {
-        self.tabs.iter().position(|t| matches!(&t.doc, Document::Script(d) if d.stem.eq_ignore_ascii_case(stem)))
+    fn editor_mut(&mut self) -> Option<&mut LuaEditor> {
+        self.doc.as_deref_mut().and_then(|d| d.editor.as_mut())
     }
 
-    fn dirty(&self, t: &Tab) -> bool {
-        match &t.doc {
-            Document::Script(d) => d.dirty(),
-            Document::Scene => self.scene.unsaved(),
-            Document::Models => false,
-        }
+    /// Whether `stem` is the script open.
+    fn has_script(&self, stem: &str) -> bool {
+        self.doc.as_ref().is_some_and(|d| d.stem.eq_ignore_ascii_case(stem))
     }
 
-    fn title(&self, t: &Tab) -> String {
-        let dot = if self.dirty(t) { " ●" } else { "" };
-        match &t.doc {
-            Document::Script(d) if d.view == View::Lua => format!("📝 {}.lua{dot}", d.stem),
-            Document::Script(d) if d.view == View::Texts => format!("💬 {}.texts{dot}", d.stem),
-            Document::Script(d) => format!("📄 {}.sct{dot}", d.stem),
-            Document::Scene => format!(
-                "🗺 {} · {}{dot}",
-                self.scene.map_name().unwrap_or_default(),
-                self.scene.scene.clone().unwrap_or_default()
-            ),
-            Document::Models => format!("🧊 {}", self.models.file_name().rsplit('/').next().unwrap_or("Models")),
-        }
+    fn script_dirty(&self) -> bool {
+        self.doc.as_ref().is_some_and(|d| d.dirty())
     }
 
-    /// The scene of the active document, to play or to show the map of.
+    fn any_dirty(&self) -> bool {
+        self.script_dirty() || self.scene.unsaved()
+    }
+
+    /// How the Script workspace shows the script; a script whose source could not be read is listed.
+    fn view(&self) -> Option<View> {
+        self.doc.as_ref().map(|d| if d.editor.is_some() { d.view } else { View::Listing })
+    }
+
+    /// The open scene, when the port can start in it.
     fn scene_target(&self) -> Option<String> {
-        let stem = match &self.tab()?.doc {
-            Document::Script(d) => d.stem.clone(),
-            Document::Scene => self.scene.scene.clone()?,
-            Document::Models => return None,
-        };
-        crate::project::scene_of(&stem).map(|_| stem)
+        let stem = self.current()?;
+        crate::project::scene_of(stem).map(|_| stem.to_owned())
     }
 
     fn load_listing(&self, stem: &str) -> Result<ListingDoc, String> {
@@ -639,11 +663,11 @@ impl App {
         Ok(ed)
     }
 
-    /// Read a script's listing again (after it was compiled).
-    fn reload_listing(&mut self, stem: &str) {
-        let Some(i) = self.find_script(stem) else { return };
-        let listing = self.load_listing(stem);
-        if let Document::Script(d) = &mut self.tabs[i].doc {
+    /// Read the script's listing again (after it was compiled), if it was read.
+    fn reload_listing(&mut self) {
+        let Some(stem) = self.doc.as_ref().filter(|d| d.listing.is_some() || d.note.is_some()).map(|d| d.stem.clone()) else { return };
+        let listing = self.load_listing(&stem);
+        if let Some(d) = &mut self.doc {
             match listing {
                 Ok(l) => {
                     d.listing = Some(l);
@@ -656,84 +680,186 @@ impl App {
         }
     }
 
-    /// Open a script, or show it if it is open: with `lua` in its Lua view. Without `pin` it opens in the
-    /// preview tab (a click in Content), which the next click reuses.
-    fn open_script(&mut self, stem: &str, lua: bool, pin: bool) {
-        let Some(entry) = self.entry(stem) else {
-            self.fail(format!("no script {stem}"));
-            return;
-        };
-        let i = match self.find_script(&entry.stem) {
-            Some(i) => i,
-            None => {
-                let mut d = ScriptDoc::new(entry.stem.clone());
-                match self.load_listing(&entry.stem) {
-                    Ok(l) => {
-                        d.scroll_to = Some(0);
-                        d.listing = Some(l);
-                    }
-                    Err(e) => {
-                        d.note = Some(e);
-                        if !lua {
-                            // nothing to list: show its source instead
-                            return self.open_script(stem, true, pin);
-                        }
-                    }
-                }
-                let tab = Tab { doc: Document::Script(Box::new(d)), preview: !pin };
-                let preview = self.tabs.iter().position(|t| t.preview && !self.dirty(t));
-                match preview {
-                    Some(p) if !pin => {
-                        self.tabs[p] = tab;
-                        p
-                    }
-                    _ => {
-                        self.tabs.push(tab);
-                        self.tabs.len() - 1
-                    }
-                }
-            }
-        };
-        if pin {
-            self.tabs[i].preview = false;
+    /// Open scene `stem` in place of the one open: its script (the project's source, else the disc's
+    /// script decompiled) and its map. False when there is neither.
+    fn load(&mut self, stem: &str) -> bool {
+        let entry = self.entry(stem);
+        let name = entry.as_ref().map_or_else(|| stem.to_owned(), |e| e.stem.clone());
+        let map = self.map_of_script(&name);
+        if entry.is_none() && map.is_none() {
+            self.fail(format!("no scene or script {stem}"));
+            return false;
         }
-        self.active = i;
-        if lua {
-            let need = matches!(&self.tabs[i].doc, Document::Script(d) if d.editor.is_none());
-            let editor = if need { Some(self.load_editor(&entry.stem)) } else { None };
-            match editor {
-                Some(Err(e)) => self.fail(e),
-                Some(Ok(ed)) => {
+        let mut doc = None;
+        if entry.is_some() {
+            let mut d = ScriptDoc::new(name.clone());
+            match self.load_editor(&name) {
+                Ok(ed) => {
                     if let Some((false, msg)) = &ed.status {
                         self.report(Level::Warn, format!("{}: {msg}", ed.stem));
                     }
-                    if let Document::Script(d) = &mut self.tabs[i].doc {
-                        d.editor = Some(ed);
-                        d.view = View::Lua;
-                    }
+                    d.editor = Some(ed);
                 }
-                None => {
-                    if let Document::Script(d) = &mut self.tabs[i].doc {
-                        d.view = View::Lua;
+                Err(e) => {
+                    // no source to show: its compiled listing instead
+                    self.fail(format!("{name}: {e}"));
+                    d.view = View::Listing;
+                    match self.load_listing(&name) {
+                        Ok(l) => {
+                            d.scroll_to = Some(0);
+                            d.listing = Some(l);
+                        }
+                        Err(e) => d.note = Some(e),
                     }
                 }
             }
+            doc = Some(Box::new(d));
+        }
+        self.scene.clear();
+        self.scene_status = None;
+        if let Some(map) = map {
+            let text = doc.as_ref().and_then(|d| d.editor.as_ref()).map(|e| e.text.clone()).unwrap_or_default();
+            let edits = self.project.map_edits(&map).unwrap_or_default();
+            self.scene.open(&name, &map, crate::script_help::object_blocks(&text), edits);
+            if self.scene.scene.is_none() {
+                let e = self.scene.error.clone().unwrap_or_else(|| format!("could not open the map of {name}"));
+                self.fail(e);
+                if doc.is_none() {
+                    return false;
+                }
+            }
+        }
+        self.doc = doc;
+        self.workspace = if self.scene.scene.is_some() { Workspace::Scene } else { Workspace::Script };
+        true
+    }
+
+    /// Show a scene: open it if another (or none) is open, then its workspace, with its object selected.
+    /// When the scene open has unsaved changes it asks first, and the target waits (`leaving`). Whether
+    /// the scene is shown now.
+    fn go(&mut self, t: Target) -> bool {
+        if !self.is_open(&t.stem) {
+            if self.any_dirty() {
+                self.leaving = Some(Leave::Open(t));
+                return false;
+            }
+            if !self.load(&t.stem) {
+                return false;
+            }
+        }
+        self.workspace = if self.has(t.workspace) {
+            t.workspace
+        } else if self.doc.is_some() {
+            Workspace::Script
+        } else {
+            Workspace::Scene
+        };
+        if let Some(id) = t.object
+            && self.scene.scene.is_some()
+            && self.scene.select_id(id)
+        {
+            self.script_outline = false;
+            self.layout.open(Panel::Outliner);
+        }
+        true
+    }
+
+    /// Open scene `stem` on its map, with `object` selected.
+    fn open_scene(&mut self, stem: &str, object: Option<u32>) -> bool {
+        self.go(Target { stem: stem.to_owned(), workspace: Workspace::Scene, object })
+    }
+
+    /// Open scene `stem` on its script.
+    fn open_script(&mut self, stem: &str) -> bool {
+        let shown = self.go(Target { stem: stem.to_owned(), workspace: Workspace::Script, object: None });
+        if shown {
+            self.show_script();
+        }
+        shown
+    }
+
+    /// The Script workspace, on the whole script.
+    fn show_script(&mut self) {
+        if let Some(d) = &mut self.doc {
+            if d.editor.is_some() {
+                d.view = View::Lua;
+            }
+            self.workspace = Workspace::Script;
         }
     }
 
-    /// `--open`: a script (listing, or Lua with `edit`, at word `goto`) or a model file.
+    /// The Script workspace, on a line of the whole script.
+    fn show_line(&mut self, line: usize) {
+        if let Some(ed) = self.editor_mut() {
+            ed.goto_line = Some(line);
+        }
+        self.show_script();
+    }
+
+    /// The Script workspace, on the interaction of object `id`; the object is selected, when the map has it.
+    fn show_interaction(&mut self, id: u32) {
+        let Some(d) = &mut self.doc else { return };
+        if d.editor.is_none() {
+            return;
+        }
+        d.actors.selected = Some(id);
+        d.view = View::Actors;
+        self.workspace = Workspace::Script;
+        self.scene.select_quietly(id);
+    }
+
+    /// The Script workspace, on the compiled listing, read now if it was not.
+    fn show_listing(&mut self) {
+        let Some(stem) = self.doc.as_ref().map(|d| d.stem.clone()) else { return };
+        let listing = self.doc.as_ref().is_some_and(|d| d.listing.is_none()).then(|| self.load_listing(&stem));
+        if let Some(d) = &mut self.doc {
+            match listing {
+                Some(Ok(l)) => {
+                    d.listing = Some(l);
+                    d.note = None;
+                    d.scroll_to = Some(0);
+                }
+                Some(Err(e)) => d.note = Some(e),
+                None => {}
+            }
+            d.view = View::Listing;
+        }
+        self.workspace = Workspace::Script;
+    }
+
+    /// The Dialogs workspace, on message `k` of the script.
+    fn show_message(&mut self, k: usize) {
+        let Some(d) = self.doc.as_deref_mut() else { return };
+        if let Some(m) = d.editor.as_ref().and_then(|ed| ed.texts.messages.get(k)) {
+            d.dialogues.select(&m.id);
+        }
+        self.workspace = Workspace::Dialogs;
+    }
+
+    /// `--open`: a scene's script (its Lua with `edit`, else its listing, at word `goto`) or a model file.
     fn open_named(&mut self, name: &str, edit: bool, goto: Option<usize>) {
+        let path = Path::new(name);
+        let relative = path.strip_prefix(&self.project.root).unwrap_or(path);
+        if relative.starts_with("scripts/field") && relative.extension().is_some_and(|e| e == "lua") {
+            self.open_resource(crate::file_browser::Source::Project, relative);
+            return;
+        }
         if name.to_ascii_lowercase().ends_with(".mld") {
             self.open_model(name);
             return;
         }
         let file = Path::new(name).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         let stem = file.rsplit_once('.').map_or(file.as_str(), |p| p.0).to_string();
-        self.open_script(&stem, edit, true);
-        if let Some(d) = self.script_mut()
-            && let Some(row) = goto.and_then(|w| d.listing.as_ref()?.listing.row_of.get(&w).copied())
-        {
-            d.go(row);
+        if !self.open_script(&stem) {
+            return;
+        }
+        if !edit {
+            self.show_listing();
+            if let Some(d) = self.script_mut()
+                && let Some(row) = goto.and_then(|w| d.listing.as_ref()?.listing.row_of.get(&w).copied())
+            {
+                d.go(row);
+            }
         }
     }
 
@@ -744,49 +870,29 @@ impl App {
     }
 
     fn show_models(&mut self) {
-        self.active = match self.tabs.iter().position(|t| matches!(t.doc, Document::Models)) {
-            Some(i) => i,
-            None => {
-                self.tabs.push(Tab { doc: Document::Models, preview: false });
-                self.tabs.len() - 1
-            }
-        };
+        self.workspace = Workspace::Models;
     }
 
-    /// Close a document; one with unsaved changes asks first unless `force`.
-    fn close_tab(&mut self, i: usize, force: bool) {
-        if i >= self.tabs.len() {
+    /// Close the scene; unsaved changes ask first unless `force`.
+    fn close(&mut self, force: bool) {
+        if !force && self.any_dirty() {
+            self.leaving = Some(Leave::Close);
             return;
         }
-        if !force && self.dirty(&self.tabs[i]) {
-            self.closing = Some(i);
-            return;
-        }
-        let tab = self.tabs.remove(i);
-        if matches!(tab.doc, Document::Scene) && self.scene.unsaved() {
-            // its changes were discarded: forget them
-            self.scene.clear();
-        }
-        if self.active > i || self.active >= self.tabs.len() {
-            self.active = self.active.saturating_sub(1);
-        }
-        for s in &mut self.shown {
-            *s = match *s {
-                Some(j) if j == i => None,
-                Some(j) if j > i => Some(j - 1),
-                other => other,
-            };
-        }
+        self.doc = None;
+        self.scene.clear();
+        self.scene_status = None;
     }
 
     // ----- saving, building, playing
 
-    /// Save the Lua of document `i` and compile it. Returns false when it could not be saved.
-    fn save_script(&mut self, i: usize) -> bool {
-        let Some(Tab { doc: Document::Script(d), .. }) = self.tabs.get_mut(i) else { return false };
+    /// Save the script's Lua and messages and compile it. Returns false when it could not be saved.
+    fn save_script(&mut self) -> bool {
+        let Some(d) = &mut self.doc else { return false };
         let Some(ed) = &mut d.editor else { return true };
         let stem = ed.stem.clone();
-        match self.project.save(&stem, &ed.text, &ed.texts) {
+        let original = Some((ed.origin, ed.saved.as_str(), &ed.saved_texts));
+        match self.project.save_checked(&stem, &ed.text, &ed.texts, original) {
             Ok(saved) => {
                 let on_disc = self
                     .files
@@ -797,10 +903,12 @@ impl App {
                     Saved::NotCompiled(e) => Err(e),
                 });
                 let (ok, msg) = ed.status.clone().unwrap_or((true, String::new()));
-                self.tabs[i].preview = false;
+                if self.scene.scene.as_deref() == Some(&stem) {
+                    self.scene.blocks = crate::script_help::object_blocks(&ed.text);
+                }
                 self.report(if ok { Level::Done } else { Level::Error }, format!("{stem}: {msg}"));
                 self.refresh();
-                self.reload_listing(&stem);
+                self.reload_listing();
                 true
             }
             Err(e) => {
@@ -817,29 +925,14 @@ impl App {
         self.scene.saved(edits, result);
     }
 
-    fn save_active(&mut self) {
-        match self.tab().map(|t| &t.doc) {
-            Some(Document::Script(_)) => {
-                self.save_script(self.active);
-            }
-            Some(Document::Scene) => self.save_scene(),
-            _ => {}
-        }
-    }
-
+    /// Save what changed in the scene: its script (compiled too) and its map.
     fn save_all(&mut self) {
-        for i in 0..self.tabs.len() {
-            if matches!(&self.tabs[i].doc, Document::Script(d) if d.dirty()) {
-                self.save_script(i);
-            }
+        if self.script_dirty() {
+            self.save_script();
         }
         if self.scene.unsaved() {
             self.save_scene();
         }
-    }
-
-    fn any_dirty(&self) -> bool {
-        self.tabs.iter().any(|t| self.dirty(t))
     }
 
     /// Compile the project's scripts and write its changed maps. Returns false on the first failure.
@@ -874,7 +967,7 @@ impl App {
     /// saved first and the project compiled; a script of the disc that was not changed runs as the disc has it.
     fn play(&mut self) {
         let Some(stem) = self.scene_target() else {
-            self.fail("open a scene's script (meNNNx) or its map to play it");
+            self.fail("open a scene (meNNNx) to play it");
             return;
         };
         if let Err(e) = self.play_ready(&stem) {
@@ -883,7 +976,7 @@ impl App {
         }
         self.stop_play();
         self.save_all();
-        if !self.compile() {
+        if self.any_dirty() || !self.compile() {
             return;
         }
         let Some(disc) = self.disc_dir() else { return };
@@ -902,6 +995,51 @@ impl App {
         }
     }
 
+    /// Open the Export window with the project's choices (`export.rs`).
+    fn show_export(&mut self) {
+        match crate::export::Export::new(&self.project.root, &self.entries) {
+            Ok(export) => self.export = Some(export),
+            Err(e) => self.fail(e),
+        }
+    }
+
+    /// The Export window, and what it asks: an export starts as Play does, with the unsaved changes saved
+    /// and the project compiled.
+    fn export_window(&mut self, ctx: &egui::Context) {
+        let dirty = self.any_dirty();
+        let Some(export) = self.export.as_mut() else { return };
+        let was_running = export.running();
+        let request = export.show(ctx, dirty);
+        if was_running && !export.running() {
+            match export.outcome.clone() {
+                Some(Ok(summary)) => self.report(Level::Done, summary),
+                Some(Err(why)) => self.report(Level::Error, format!("export: {why}")),
+                None => {}
+            }
+        }
+        match request {
+            Some(crate::export::Request::Close) => {
+                // the choices are the project's: kept for the next time
+                let kept = self.export.take().map(|export| export.settings.save(&self.project.root));
+                if let Some(Err(e)) = kept {
+                    self.fail(e);
+                }
+            }
+            Some(crate::export::Request::Start { run }) => {
+                self.save_all();
+                let built = !self.any_dirty() && self.compile();
+                let disc = self.disc_dir();
+                let Some(export) = self.export.as_mut() else { return };
+                match disc {
+                    Some(disc) if built => export.start(&self.project.root, &disc, run),
+                    Some(_) => export.fail("The project does not save or compile: see Output."),
+                    None => export.fail("No disc is loaded."),
+                }
+            }
+            None => {}
+        }
+    }
+
     fn stop_play(&mut self) {
         if let Some(mut child) = self.play.take() {
             let _ = child.kill();
@@ -917,101 +1055,30 @@ impl App {
         crate::project::map_of(&source)
     }
 
-    /// Open the map of scene `stem` with `object` selected.
-    fn show_scene(&mut self, stem: &str, object: Option<u32>) {
-        if let Some(i) = self.load_scene(stem, object) {
-            self.active = i;
-        }
-    }
-
-    /// Load the map of scene `stem` into the scene document (made if there is none), `object` selected;
-    /// the document's index, None when it could not.
-    fn load_scene(&mut self, stem: &str, object: Option<u32>) -> Option<usize> {
-        let Some(map) = self.map_of_script(stem) else {
-            self.fail(format!("{stem} is not a scene"));
-            return None;
-        };
-        if self.scene.unsaved() && !self.scene.scene.as_deref().is_some_and(|s| s.eq_ignore_ascii_case(stem)) {
-            self.fail(format!(
-                "the map of {} has unsaved changes: save them (Ctrl+S in its document) or close it first",
-                self.scene.scene.clone().unwrap_or_default()
-            ));
-            return None;
-        }
-        // the script's object blocks: the open text, else the project's or the disc's script
-        let open = self.find_script(stem).and_then(|i| match &self.tabs[i].doc {
-            Document::Script(d) => d.editor.as_ref().map(|e| e.text.clone()),
-            _ => None,
-        });
-        let text = open.or_else(|| self.entry(stem).and_then(|e| self.project.source(&e).ok())).unwrap_or_default();
-        let blocks = crate::script_help::object_blocks(&text);
-        let edits = self.project.map_edits(&map).unwrap_or_default();
-        self.scene.open(stem, &map, blocks, edits);
-        if let Some(id) = object {
-            self.scene.select_id(id);
-        }
-        Some(match self.tabs.iter().position(|t| matches!(t.doc, Document::Scene)) {
-            Some(i) => i,
-            None => {
-                self.tabs.push(Tab { doc: Document::Scene, preview: false });
-                self.tabs.len() - 1
-            }
-        })
-    }
-
-    /// The pane a document goes to when the area is split: scripts in the first, pictures in the second.
-    fn pane_of(&self, i: usize) -> usize {
-        match self.tabs.get(i).map(|t| &t.doc) {
-            Some(Document::Script(_)) | None => 0,
-            Some(_) if self.split == Split::None => 0,
-            Some(_) => 1,
-        }
-    }
-
-    /// With the area split, load the map of the script shown into the second pane.
-    fn follow_script(&mut self) {
-        if self.split == Split::None || !self.map_beside {
-            return;
-        }
-        let Some(stem) = self.script().map(|d| d.stem.clone()) else { return };
-        if self.beside_for.as_deref() == Some(stem.as_str()) {
-            return;
-        }
-        self.beside_for = Some(stem.clone());
-        if self.map_of_script(&stem).is_none() || self.scene.scene.as_deref().is_some_and(|s| s.eq_ignore_ascii_case(&stem)) {
-            return;
-        }
-        if self.scene.unsaved() {
-            self.report(Level::Warn, format!("the map of {stem} is not shown: the map open has unsaved changes"));
-            return;
-        }
-        if let Some(i) = self.load_scene(&stem, None) {
-            self.shown[1] = Some(i);
-        }
-    }
-
     /// Add to the scene's script an event block for a new object, a copy of another's, and save it.
     fn add_object_block(&mut self, id: u32, from: u32, flag: Option<(usize, usize)>) -> Result<String, String> {
         let stem = self.scene.scene.clone().ok_or("no scene open")?;
         let entry = self.entry(&stem).ok_or_else(|| format!("no script {stem}"))?;
-        let open = self.find_script(&stem);
-        let (text, texts) = match open.map(|i| &self.tabs[i].doc) {
-            Some(Document::Script(d)) if d.editor.is_some() => {
-                let ed = d.editor.as_ref().unwrap();
-                (ed.text.clone(), ed.texts.clone())
-            }
-            _ => self.project.source_and_texts(&entry)?,
+        let open = self.has_script(&stem);
+        let ed = self.doc.as_ref().filter(|_| open).and_then(|d| d.editor.as_ref());
+        let (text, texts) = match ed {
+            Some(ed) => (ed.text.clone(), ed.texts.clone()),
+            None => self.project.source_and_texts(&entry)?,
         };
-        let text = crate::script_help::copy_object_block(&text, from, id, flag)?;
-        let saved = self.project.save(&entry.stem, &text, &texts)?;
+        let (origin, saved_text, saved_texts) = match ed {
+            Some(ed) => (ed.origin, ed.saved.clone(), ed.saved_texts.clone()),
+            None => (entry.origin, text.clone(), texts.clone()),
+        };
+        let updated = crate::script_help::copy_object_block(&text, from, id, flag)?;
+        let saved = self.project.save_checked(&entry.stem, &updated, &texts, Some((origin, saved_text.as_str(), &saved_texts)))?;
         self.refresh();
-        self.scene.blocks = crate::script_help::object_blocks(&text);
-        if let Some(i) = open {
+        self.scene.blocks = crate::script_help::object_blocks(&updated);
+        if open {
             let ed = self.load_editor(&stem);
-            if let (Document::Script(d), Ok(ed)) = (&mut self.tabs[i].doc, ed) {
+            if let (Some(d), Ok(ed)) = (&mut self.doc, ed) {
                 d.editor = Some(ed);
             }
-            self.reload_listing(&stem);
+            self.reload_listing();
         }
         match saved {
             Saved::Compiled(_) => Ok(format!("added ::M{id:05}:: to {stem} in the project, compiled")),
@@ -1036,22 +1103,21 @@ impl App {
     }
 
     /// Put script `stem` back as the disc has it: the project's copy removed (a new script deleted), and the
-    /// unsaved text of its document dropped.
+    /// unsaved changes of the open script dropped.
     fn restore(&mut self, stem: &str) {
-        let open = self.find_script(stem);
+        let open = self.has_script(stem);
         match (self.entry(stem).map(|e| e.origin), open) {
-            (Some(Origin::Disc), Some(i)) => {
-                if let Document::Script(d) = &mut self.tabs[i].doc
-                    && let Some(ed) = &mut d.editor
-                {
+            (Some(Origin::Disc), true) => {
+                if let Some(ed) = self.editor_mut() {
                     ed.text = ed.saved.clone();
+                    ed.texts = ed.saved_texts.clone();
                     ed.status = None;
                 }
                 self.report(Level::Info, format!("{stem}: the unsaved changes were discarded"));
             }
-            (Some(_), Some(i)) => self.remove(i),
-            (Some(Origin::Disc), None) | (None, _) => {}
-            (Some(origin), None) => {
+            (Some(_), true) => self.remove(),
+            (Some(Origin::Disc), false) | (None, _) => {}
+            (Some(origin), false) => {
                 if let Err(e) = self.project.remove(stem) {
                     self.fail(e);
                 }
@@ -1062,26 +1128,28 @@ impl App {
         }
     }
 
-    /// The editor's Delete/Revert of a project script.
-    fn remove(&mut self, i: usize) {
-        let stem = match &self.tabs[i].doc {
-            Document::Script(d) => d.stem.clone(),
-            _ => return,
-        };
+    /// Remove the open script from the project: the disc's version shows again, and a new script closes.
+    fn remove(&mut self) {
+        let Some(stem) = self.doc.as_ref().map(|d| d.stem.clone()) else { return };
         if let Err(e) = self.project.remove(&stem) {
             self.fail(e);
         }
         self.refresh();
         if self.entry(&stem).is_some() {
             self.report(Level::Info, format!("{stem}: reverted to the disc's script"));
-            let ed = self.load_editor(&stem);
-            if let Document::Script(d) = &mut self.tabs[i].doc {
-                d.editor = ed.ok();
+            let ed = self.load_editor(&stem).ok();
+            if let Some(ed) = &ed
+                && self.scene.scene.as_deref() == Some(stem.as_str())
+            {
+                self.scene.blocks = crate::script_help::object_blocks(&ed.text);
             }
-            self.reload_listing(&stem);
+            if let Some(d) = &mut self.doc {
+                d.editor = ed;
+            }
+            self.reload_listing();
         } else {
             self.report(Level::Info, format!("{stem}: deleted from the project"));
-            self.close_tab(i, true);
+            self.close(true);
         }
     }
 
@@ -1111,24 +1179,70 @@ impl App {
                 self.new_name = None;
                 self.refresh();
                 self.report(Level::Done, format!("{stem}: created in the project"));
-                self.open_script(stem, true, true);
+                self.open_script(stem);
             }
             Err(e) => self.fail(e),
         }
     }
 
     fn set_project(&mut self) {
-        let dirty = self.tabs.iter().any(|t| matches!(&t.doc, Document::Script(d) if d.dirty()));
-        if dirty {
-            self.fail("save or close the scripts with unsaved changes before changing the project");
+        if self.any_dirty() {
+            self.fail("save or close the scene with unsaved changes before changing the project");
             return;
         }
+        self.browser.reset();
+        self.library = Default::default();
+        self.doc = None;
+        self.scene.clear();
         self.project = Project::new(tidy(Path::new(self.project_input.trim())));
         self.project_input = self.project.root.display().to_string();
-        self.tabs.retain(|t| !matches!(t.doc, Document::Script(_)));
-        self.active = 0;
+        self.scene.project_root = self.project.root.clone();
+        crate::project_manager::Manager::opened(&mut self.recent, &self.project.root);
         self.refresh();
         self.report(Level::Info, format!("project: {}", self.project.root.display()));
+    }
+
+    /// Show the Project Manager in place of the editor; `back`: there is an editor to go back to.
+    fn show_manager(&mut self, back: bool) {
+        self.manager = Some(crate::project_manager::Manager::new(self.recent.clone(), &self.project.root));
+        self.manager_back = back;
+    }
+
+    /// The Project Manager, and what it asked for.
+    fn manager_screen(&mut self, ui: &mut egui::Ui) {
+        use crate::project_manager::{Action, Status};
+        let Some(mut m) = self.manager.take() else { return };
+        let action = {
+            let disc = (!self.files.is_empty()).then(|| (self.root_input.as_str(), self.files.len()));
+            m.ui(ui, &Status { disc, current: &self.project.root, can_close: self.manager_back })
+        };
+        self.recent.clone_from(&m.recent);
+        match action {
+            Some(Action::Close) => return,
+            Some(Action::Root(dir)) => match paths::locate(Some(&dir)) {
+                Ok(files) => {
+                    m.error = None;
+                    self.set_root(files);
+                }
+                Err(e) => m.error = Some(e),
+            },
+            Some(Action::Open(path)) => {
+                let path = tidy(&path);
+                if path == self.project.root {
+                    crate::project_manager::Manager::opened(&mut self.recent, &path);
+                    return;
+                }
+                if self.any_dirty() {
+                    m.error = Some("the open scene has unsaved changes: go back to the editor and save or close it first".into());
+                } else {
+                    self.project_input = path.display().to_string();
+                    self.set_project();
+                    return;
+                }
+            }
+            None => {}
+        }
+        self.manager = Some(m);
     }
 
     // ----- what the port tells
@@ -1202,25 +1316,20 @@ impl App {
 
     fn problems(&self) -> Vec<Problem> {
         let mut out = Vec::new();
+        let status = self.doc.as_ref().and_then(|d| d.editor.as_ref().map(|ed| (d.stem.as_str(), ed)));
         for e in self.entries.iter().filter(|e| e.stale) {
-            let open = self.find_script(&e.stem).and_then(|i| match &self.tabs[i].doc {
-                Document::Script(d) => d.editor.as_ref().and_then(|ed| ed.status.clone()),
-                _ => None,
-            });
+            let open = status.filter(|(stem, _)| stem.eq_ignore_ascii_case(&e.stem)).and_then(|(_, ed)| ed.status.clone());
             let text = match open {
                 Some((false, msg)) => format!("{}: {msg}", e.stem),
                 _ => format!("{}.lua does not compile; the .sct, if any, is the last version that compiled", e.stem),
             };
             out.push(Problem { level: Level::Error, text, lua: Some((e.stem.clone(), None)), row: None });
         }
-        for t in &self.tabs {
-            if let Document::Script(d) = &t.doc
-                && let Some(ed) = &d.editor
-                && let Some((false, msg)) = &ed.status
-                && !self.entries.iter().any(|e| e.stale && e.stem.eq_ignore_ascii_case(&d.stem))
-            {
-                out.push(Problem { level: Level::Error, text: format!("{}: {msg}", d.stem), lua: Some((d.stem.clone(), ed.goto_line)), row: None });
-            }
+        if let Some((stem, ed)) = status
+            && let Some((false, msg)) = &ed.status
+            && !self.entries.iter().any(|e| e.stale && e.stem.eq_ignore_ascii_case(stem))
+        {
+            out.push(Problem { level: Level::Error, text: format!("{stem}: {msg}"), lua: Some((stem.to_owned(), ed.goto_line)), row: None });
         }
         if let Some(d) = self.script()
             && let Some(l) = &d.listing
@@ -1239,177 +1348,217 @@ impl App {
 
     // ----- the frame
 
-    fn menu_bar(&mut self, ui: &mut egui::Ui) {
-        let kind = self.kind();
-        egui::MenuBar::new().ui(ui, |ui| {
-            ui.menu_button("File", |ui| {
-                if ui.button("➕ New script…").clicked() {
-                    self.new_script();
-                    ui.close();
+    /// The bar at the top, as Godot has it: the menus at the left, the main screen's workspaces in the
+    /// middle, and Save, Compile, Play and Stop at the right.
+    fn top_bar(&mut self, ui: &mut egui::Ui) {
+        use egui::UiBuilder;
+        let mut menus_end = 0.0;
+        let bar = egui::MenuBar::new().ui(ui, |ui| {
+            ui.set_min_height(28.0);
+            menus_end = self.menus(ui);
+        });
+        let row = bar.response.rect;
+        let builder = UiBuilder::new().id_salt("bar-tools").max_rect(row).layout(egui::Layout::right_to_left(egui::Align::Center));
+        let mut tools = ui.new_child(builder);
+        self.run_tools(&mut tools);
+        let tools_start = tools.min_rect().left();
+        let width = Workspace::ALL.len() as f32 * (WORKSPACE_BUTTON.x + 2.0) + 2.0;
+        let left = (row.center().x - width / 2.0).min(tools_start - 12.0 - width).max(menus_end + 12.0);
+        let area = egui::Rect::from_min_size(egui::pos2(left, row.center().y - 13.0), egui::vec2(width, 26.0));
+        ui.painter().rect_filled(area, 5.0, theme::FIELD);
+        let builder = UiBuilder::new().id_salt("bar-workspaces").max_rect(area.shrink(2.0)).layout(egui::Layout::left_to_right(egui::Align::Center));
+        let mut switcher = ui.new_child(builder);
+        switcher.spacing_mut().item_spacing.x = 2.0;
+        for (k, w) in Workspace::ALL.into_iter().enumerate() {
+            let enabled = self.has(w);
+            let tip = format!("{} ({}{})", w.tip(), if cfg!(target_os = "macos") { "⌘" } else { "Ctrl+" }, k + 1);
+            let resp = workspace_button(&mut switcher, w.label(), self.workspace == w, enabled);
+            let resp = if enabled { resp.on_hover_text(tip) } else { resp.on_hover_text("open a scene first: double-click one in the Library") };
+            if resp.clicked() && enabled {
+                self.workspace = w;
+            }
+        }
+    }
+
+    /// The menus; where they end.
+    fn menus(&mut self, ui: &mut egui::Ui) -> f32 {
+        let scene = self.workspace == Workspace::Scene && self.scene.scene.is_some();
+        let lua = self.workspace == Workspace::Script && self.view() == Some(View::Lua);
+        let listing = self.workspace == Workspace::Script && self.view() == Some(View::Listing);
+        ui.menu_button("File", |ui| {
+            if ui.button("➕ New script…").clicked() {
+                self.new_script();
+                ui.close();
+            }
+            ui.separator();
+            if ui.add_enabled(self.any_dirty(), egui::Button::new("💾 Save").shortcut_text("Ctrl+S")).clicked() {
+                self.save_all();
+                ui.close();
+            }
+            if ui.add_enabled(self.current().is_some(), egui::Button::new("Close the scene").shortcut_text("Ctrl+W")).clicked() {
+                self.close(false);
+                ui.close();
+            }
+            ui.separator();
+            if ui.button("📁 Disc and project folders…").clicked() {
+                self.folders_window = true;
+                ui.close();
+            }
+            if ui.button("Show the project folder").clicked() {
+                let _ = std::fs::create_dir_all(&self.project.root);
+                let _ = std::process::Command::new(if cfg!(windows) { "explorer" } else if cfg!(target_os = "macos") { "open" } else { "xdg-open" }).arg(&self.project.root).spawn();
+                ui.close();
+            }
+            ui.separator();
+            if ui.button("Quit").clicked() {
+                ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+                ui.close();
+            }
+        });
+        ui.menu_button("Project", |ui| {
+            if ui.button("Project Manager…").on_hover_text("the list of projects: open another, or make a new one").clicked() {
+                self.show_manager(true);
+                ui.close();
+            }
+            ui.separator();
+            if ui.button("Project Settings…").clicked() {
+                match crate::settings::SettingsDialog::project(&self.project.root) {
+                    Ok(dialog) => self.settings = Some(dialog),
+                    Err(e) => self.fail(e),
                 }
-                ui.separator();
-                let dirty = self.tab().is_some_and(|t| self.dirty(t));
-                if ui.add_enabled(dirty, egui::Button::new("💾 Save").shortcut_text("Ctrl+S")).clicked() {
-                    self.save_active();
-                    ui.close();
-                }
-                if ui.add_enabled(self.any_dirty(), egui::Button::new("💾 Save all").shortcut_text("Ctrl+Shift+S")).clicked() {
-                    self.save_all();
-                    ui.close();
-                }
-                if ui.add_enabled(!self.tabs.is_empty(), egui::Button::new("Close document").shortcut_text("Ctrl+W")).clicked() {
-                    self.close_tab(self.active, false);
-                    ui.close();
-                }
-                ui.separator();
-                if ui.button("📁 Disc and project folders…").clicked() {
-                    self.folders_window = true;
-                    ui.close();
-                }
-                if ui.button("Show the project folder").clicked() {
-                    let _ = std::fs::create_dir_all(&self.project.root);
-                    let _ = std::process::Command::new(if cfg!(windows) { "explorer" } else { "xdg-open" }).arg(&self.project.root).spawn();
-                    ui.close();
-                }
-                ui.separator();
-                if ui.button("Quit").clicked() {
-                    ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
-                    ui.close();
-                }
-            });
-            ui.menu_button("Edit", |ui| {
-                if ui.add_enabled(kind == Some(Kind::Lua), egui::Button::new("🔍 Find…").shortcut_text("Ctrl+F")).clicked() {
-                    if self.monaco_slot.is_some()
-                        && let Some(m) = &mut self.monaco
-                    {
-                        m.send(&serde_json::json!({ "t": "action", "id": "actions.find" }));
-                    } else if let Some(ed) = self.script_mut().and_then(|d| d.editor.as_mut()) {
-                        ed.open_find();
-                    }
-                    ui.close();
-                }
-                let back = kind == Some(Kind::Listing) && self.script().is_some_and(|d| !d.back.is_empty());
-                if ui.add_enabled(back, egui::Button::new("◀ Back").shortcut_text("Alt+←")).clicked() {
-                    self.listing_back();
-                    ui.close();
-                }
-            });
-            ui.menu_button("View", |ui| {
-                for p in Panel::ALL {
-                    let mut shown = self.layout.where_is(p).is_some();
-                    if ui.checkbox(&mut shown, format!("{} {}", p.icon(), p.title())).changed() {
-                        self.layout.toggle(p);
-                    }
-                }
-                ui.separator();
-                ui.label(RichText::new("Documents").small().color(theme::TEXT_DIM));
-                for (split, label) in [(Split::None, "One pane"), (Split::SideBySide, "Two panes, side by side"), (Split::Stacked, "Two panes, one above the other")] {
-                    if ui.radio(self.split == split, label).clicked() {
-                        self.set_split(split);
+                ui.close();
+            }
+            ui.separator();
+            if ui.button("📦 Export…").on_hover_text("the project as a folder to run in a browser: the scenes you choose and only the disc files they read").clicked() {
+                self.show_export();
+                ui.close();
+            }
+        });
+        ui.menu_button("Edit", |ui| {
+            if scene {
+                for (redo, verb, shortcut) in [(false, "Undo", "Z"), (true, "Redo", "Shift+Z")] {
+                    let label = self.scene.history_label(redo);
+                    let button = egui::Button::new(label.map_or_else(|| verb.to_owned(), |edit| format!("{verb} {edit}")))
+                        .shortcut_text(format!("{}{shortcut}", if cfg!(target_os="macos") { "⌘" } else { "Ctrl+" }));
+                    if ui.add_enabled(label.is_some(), button).clicked() {
+                        self.scene.step_history(redo);
                         ui.close();
                     }
                 }
-                ui.checkbox(&mut self.map_beside, "Show the map of the script shown beside it");
                 ui.separator();
-                if ui.button("Reset layout").clicked() {
-                    self.layout = Layout::default();
-                    self.panel_salt += 1;
-                    ui.close();
-                }
-            });
-            ui.menu_button("Build", |ui| {
-                if ui.button("🔨 Compile the project").clicked() {
-                    self.compile();
-                    ui.close();
-                }
-                let target = self.scene_target();
-                if ui.add_enabled(target.is_some(), egui::Button::new("▶ Play").shortcut_text("F5")).clicked() {
-                    self.play();
-                    ui.close();
-                }
-                if ui.add_enabled(self.play.is_some(), egui::Button::new("■ Stop").shortcut_text("Shift+F5")).clicked() {
-                    self.stop_play();
-                    ui.close();
-                }
-            });
-            ui.menu_button("Help", |ui| {
-                if ui.button("Keys and mouse…").clicked() {
-                    self.help_window = true;
-                    ui.close();
-                }
-            });
-        });
-    }
-
-    fn toolbar(&mut self, ui: &mut egui::Ui) {
-        let tool = |ui: &mut egui::Ui, enabled: bool, text: &str, tip: &str| -> bool {
-            ui.add_enabled(enabled, egui::Button::new(text).min_size(egui::vec2(0.0, 26.0)))
-                .on_hover_text(tip)
-                .on_disabled_hover_text(tip)
-                .clicked()
-        };
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 4.0;
-            let dirty = self.tab().is_some_and(|t| self.dirty(t));
-            if tool(ui, dirty, "💾 Save", "save the document (Ctrl+S); a script is compiled too") {
-                self.save_active();
             }
-            if tool(ui, self.any_dirty(), "💾 Save all", "save every document with changes (Ctrl+Shift+S)") {
-                self.save_all();
+            if ui.add_enabled(lua, egui::Button::new("🔍 Find…").shortcut_text("Ctrl+F")).clicked() {
+                if self.monaco_slot.is_some()
+                    && let Some(m) = &mut self.monaco
+                {
+                    m.send(&serde_json::json!({ "t": "action", "id": "actions.find" }));
+                } else if let Some(ed) = self.editor_mut() {
+                    ed.open_find();
+                }
+                ui.close();
+            }
+            let back = listing && self.script().is_some_and(|d| !d.back.is_empty());
+            if ui.add_enabled(back, egui::Button::new("◀ Back").shortcut_text("Alt+←")).clicked() {
+                self.listing_back();
+                ui.close();
+            }
+        });
+        ui.menu_button("Editor", |ui| {
+            if ui.button("Editor Settings…").clicked() {
+                self.settings = Some(crate::settings::SettingsDialog::Editor(crate::settings::EditorOptions {
+                    zoom: (ui.ctx().zoom_factor() * 100.).round().clamp(75., 175.) as u16,
+                }));
+                ui.close();
+            }
+        });
+        ui.menu_button("View", |ui| {
+            ui.label(RichText::new("Main screen").small().color(theme::TEXT_DIM));
+            for (k, w) in Workspace::ALL.into_iter().enumerate() {
+                let button = egui::Button::selectable(self.workspace == w, w.label()).shortcut_text(format!("Ctrl+{}", k + 1));
+                if ui.add_enabled(self.has(w), button).clicked() {
+                    self.workspace = w;
+                    ui.close();
+                }
+            }
+            if ui.add_enabled(self.doc.is_some(), egui::Button::selectable(listing, "📄 The script's compiled listing")).clicked() {
+                if listing { self.show_script() } else { self.show_listing() }
+                ui.close();
             }
             ui.separator();
-            if tool(ui, !self.files.is_empty(), "🔨 Compile", "compile the project's scripts and write its changed maps") {
+            ui.label(RichText::new("Panels").small().color(theme::TEXT_DIM));
+            for p in Panel::ALL {
+                let mut shown = self.layout.where_is(p).is_some();
+                if ui.checkbox(&mut shown, format!("{} {}", p.icon(), p.title())).changed() {
+                    self.layout.toggle(p);
+                }
+            }
+            ui.separator();
+            if ui.button("Reset layout").clicked() {
+                self.layout = Layout::default();
+                self.content = ContentKind::Library;
+                self.panel_salt += 1;
+                ui.close();
+            }
+        });
+        ui.menu_button("Build", |ui| {
+            if ui.button("🔨 Compile the project").clicked() {
                 self.compile();
+                ui.close();
             }
             let target = self.scene_target();
-            let map = target.as_deref().and_then(|s| self.map_of_script(s));
-            let on_map = matches!(self.tab().map(|t| &t.doc), Some(Document::Scene));
-            let label = match &map {
-                Some(m) => format!("🗺 Map {}", m.rsplit('/').next().unwrap_or(m).trim_end_matches(".mld")),
-                None => "🗺 Map".to_string(),
-            };
-            if tool(ui, map.is_some() && !on_map, &label, "open this scene's map: every object where the game places it")
-                && let Some(stem) = target.clone()
-            {
-                self.show_scene(&stem, None);
-            }
-            ui.separator();
-            for (split, tip) in [
-                (Split::SideBySide, "two panes side by side: scripts on the left, the map of the script shown on the right (again: one pane)"),
-                (Split::Stacked, "two panes one above the other: scripts above, the map of the script shown below (again: one pane)"),
-            ] {
-                if split_button(ui, self.split == split, split == Split::SideBySide, tip) {
-                    self.set_split(if self.split == split { Split::None } else { split });
-                }
-            }
-            ui.separator();
-            let ready = match &target {
-                Some(s) => self.play_ready(s),
-                None => Err("open a scene's script (meNNNx) or its map to play it".to_string()),
-            };
-            let tip = match &ready {
-                Ok(()) => format!(
-                    "start the PC port straight in {} (F5); unsaved documents are saved and the project compiled first",
-                    target.clone().unwrap_or_default()
-                ),
-                Err(e) => e.clone(),
-            };
-            let play = egui::Button::new(RichText::new("▶  Play").strong().color(Color32::WHITE))
-                .fill(theme::GREEN)
-                .min_size(egui::vec2(84.0, 26.0));
-            if ui.add_enabled(ready.is_ok(), play).on_hover_text(&tip).on_disabled_hover_text(&tip).clicked() {
+            if ui.add_enabled(target.is_some(), egui::Button::new("▶ Play").shortcut_text("F5")).clicked() {
                 self.play();
+                ui.close();
             }
-            let stop = egui::Button::new(RichText::new("■  Stop").color(if self.play.is_some() { Color32::WHITE } else { theme::TEXT_DIM }))
-                .fill(if self.play.is_some() { Color32::from_rgb(150, 50, 50) } else { theme::WIDGET })
-                .min_size(egui::vec2(70.0, 26.0));
-            if ui.add_enabled(self.play.is_some(), stop).on_hover_text("close the port's window (Shift+F5)").clicked() {
+            if ui.add_enabled(self.play.is_some(), egui::Button::new("■ Stop").shortcut_text("Shift+F5")).clicked() {
                 self.stop_play();
-            }
-            if let Some(stem) = self.play.as_ref().and(self.play_stem.as_ref()) {
-                ui.label(RichText::new(format!("{stem} is running in the PC port")).color(theme::GREEN));
+                ui.close();
             }
         });
+        let help = ui.menu_button("Help", |ui| {
+            if ui.button("Keys and mouse…").clicked() {
+                self.help_window = true;
+                ui.close();
+            }
+        });
+        help.response.rect.right()
+    }
+
+    /// The right end of the top bar, from the right: Stop, Play, Compile, Save.
+    fn run_tools(&mut self, ui: &mut egui::Ui) {
+        ui.spacing_mut().item_spacing.x = 4.0;
+        let stop = egui::Button::new(RichText::new("■").color(if self.play.is_some() { Color32::WHITE } else { theme::TEXT_DIM }))
+            .fill(if self.play.is_some() { Color32::from_rgb(150, 50, 50) } else { theme::WIDGET })
+            .min_size(egui::vec2(28.0, 24.0));
+        if ui.add_enabled(self.play.is_some(), stop).on_hover_text("stop: close the port's window (Shift+F5)").clicked() {
+            self.stop_play();
+        }
+        let target = self.scene_target();
+        let ready = match &target {
+            Some(s) => self.play_ready(s),
+            None => Err("open a scene (meNNNx) to play it".to_string()),
+        };
+        let tip = match &ready {
+            Ok(()) => format!(
+                "start the PC port straight in {} (F5); unsaved changes are saved and the project compiled first",
+                target.clone().unwrap_or_default()
+            ),
+            Err(e) => e.clone(),
+        };
+        let play = egui::Button::new(RichText::new("▶  Play").strong().color(Color32::WHITE)).fill(theme::GREEN).min_size(egui::vec2(76.0, 24.0));
+        if ui.add_enabled(ready.is_ok(), play).on_hover_text(&tip).on_disabled_hover_text(&tip).clicked() {
+            self.play();
+        }
+        ui.separator();
+        let tool = |ui: &mut egui::Ui, enabled: bool, text: &str, tip: &str| -> bool {
+            ui.add_enabled(enabled, egui::Button::new(text).min_size(egui::vec2(0.0, 24.0))).on_hover_text(tip).on_disabled_hover_text(tip).clicked()
+        };
+        if tool(ui, !self.files.is_empty(), "🔨", "compile the project's scripts and write its changed maps") {
+            self.compile();
+        }
+        if tool(ui, self.any_dirty(), "💾 Save", "save the scene: its script (compiled too) and its map (Ctrl+S)") {
+            self.save_all();
+        }
     }
 
     fn status_bar(&mut self, ui: &mut egui::Ui) {
@@ -1497,29 +1646,186 @@ impl App {
     /// The Content panel: the disc's and the project's scripts, or the disc's model files.
     fn content_ui(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
+            if ui.button("Import PNG…").clicked() {
+                self.library_action(crate::library::Action::Import);
+            }
             let add = egui::Button::new(RichText::new("➕ Add").color(Color32::WHITE)).fill(theme::GREEN);
             if ui.add(add).on_hover_text("a new script in the project").clicked() {
                 self.new_script();
             }
-            ui.selectable_value(&mut self.content, ContentKind::Scripts, "📄 Scripts");
-            ui.selectable_value(&mut self.content, ContentKind::Models, "🧊 Models");
+            egui::ComboBox::from_id_salt("resource-view")
+                .selected_text(match self.content {
+                    ContentKind::Library => "Catalog",
+                    ContentKind::Files => "Folders",
+                    ContentKind::Scripts => "Scripts",
+                    ContentKind::Models => "Models",
+                })
+                .show_ui(ui, |ui| {
+                    ui.selectable_value(&mut self.content, ContentKind::Library, "Catalog");
+                    ui.selectable_value(&mut self.content, ContentKind::Files, "Folders");
+                    ui.selectable_value(&mut self.content, ContentKind::Scripts, "Scripts");
+                    ui.selectable_value(&mut self.content, ContentKind::Models, "Models");
+                });
         });
         ui.add(egui::TextEdit::singleline(&mut self.content_filter).hint_text("🔍 search").desired_width(f32::INFINITY));
+        if self.files.is_empty() {
+            self.no_disc_ui(ui);
+        }
         if self.new_name.is_some() {
             self.new_script_form(ui);
         }
         match self.content {
+            ContentKind::Library => {
+                if let Some(action) = self.library.ui(ui, &self.project.root, &self.content_filter) {
+                    self.library_action(action);
+                }
+            }
+            ContentKind::Files => {
+                let disc = self.disc_dir();
+                if let Some((source, path)) = self.browser.ui(ui, &self.project.root, disc.as_deref(), &self.content_filter) {
+                    self.open_resource(source, &path);
+                }
+            }
             ContentKind::Scripts => self.content_scripts(ui),
             ContentKind::Models => self.content_models(ui),
         }
     }
 
+    fn import_png(&mut self, path: &Path) {
+        let result = crate::assets::import(&self.project.root, path);
+        match result {
+            Ok(id) => {
+                self.content = ContentKind::Library;
+                self.layout.open(Panel::Content);
+                self.content_filter.clear();
+                self.refresh();
+                if let Err(e) = self.library.imported(&id, &self.project.root) {
+                    self.fail(e);
+                } else {
+                    self.report(Level::Done, format!("Imported {}", path.display()));
+                }
+            }
+            Err(e) => self.fail(e),
+        }
+    }
+
+    fn library_action(&mut self, action: crate::library::Action) {
+        use crate::library::{Action, Kind};
+        match action {
+            Action::Import => {
+                if let Some(paths) = rfd::FileDialog::new().add_filter("PNG textures", &["png"]).pick_files() {
+                    for path in paths {
+                        self.import_png(&path);
+                    }
+                }
+            }
+            Action::Reimport(id) => {
+                let Some((_, a)) = self.library.assets.iter().find(|(k, _)| *k == id) else { return };
+                let source = if a.source.is_file() {
+                    Some(a.source.clone())
+                } else {
+                    rfd::FileDialog::new().add_filter("Locate the source PNG", &["png"]).pick_file()
+                };
+                let Some(source) = source else { return };
+                let result = crate::assets::reimport(&self.project.root, &id, &source);
+                if let Err(e) = result {
+                    self.fail(e);
+                    return;
+                }
+                if self.scene.scene.is_some()
+                    && let Err(e) = self.scene.reload_asset(&id)
+                {
+                    self.fail(e);
+                    return;
+                }
+                self.refresh();
+                self.report(Level::Done, format!("Reimported {}", source.display()));
+            }
+            Action::Open(Kind::Scene, stem) => {
+                self.open_scene(&stem, None);
+            }
+            Action::Open(Kind::Script, stem) => {
+                self.open_script(&stem);
+            }
+            Action::Open(Kind::Model, name) => {
+                self.models.open_path(&self.models.root().join(name));
+                self.show_models();
+            }
+            Action::Open(Kind::Texture | Kind::Audio, _) => {}
+            Action::Error(e) => self.fail(e),
+        }
+    }
+
+    /// Open a file chosen in the Library's folders: a scene by its map, its script, its dialogues or an
+    /// actor's file; a model file.
+    fn open_resource(&mut self, source: crate::file_browser::Source, path: &Path) {
+        use crate::file_browser::Source;
+        let Some(name) = path.file_name().and_then(|n| n.to_str()) else { return };
+        let name = name.to_ascii_lowercase();
+        let parent = path.parent().unwrap_or(Path::new(""));
+        match source {
+            Source::Disc if parent == Path::new("field") && name.ends_with(".sct") => {
+                self.open_script(name.trim_end_matches(".sct"));
+            }
+            Source::Disc if name.ends_with(".mld") => {
+                if parent == Path::new("field")
+                    && let Some(map) = name.strip_prefix('a').and_then(|s| s.strip_suffix(".mld"))
+                {
+                    let stem = format!("me{map}");
+                    if crate::project::scene_of(&stem).is_some() && self.entry(&stem).is_some() {
+                        self.open_scene(&stem, None);
+                        return;
+                    }
+                }
+                self.models.open_path(&self.models.root().join(path));
+                self.show_models();
+            }
+            Source::Project if path.starts_with("scripts/field") && name.ends_with(".lua") && parent != Path::new("scripts/field") => {
+                let Some(stem) = path.strip_prefix("scripts/field").ok().and_then(|p| p.iter().next())
+                    .and_then(|p| p.to_str()).and_then(|name| name.strip_suffix(".actors")) else { return };
+                let paths = match crate::actor_scripts::files(&self.project.actors_dir(stem)) {
+                    Ok(paths) => paths,
+                    Err(e) => { self.fail(e); return; }
+                };
+                if let Some((id,_)) = paths.into_iter().find(|(_,p)| *p == self.project.root.join(path))
+                    && self.open_script(stem)
+                {
+                    self.show_interaction(id);
+                }
+            }
+            Source::Project if parent == Path::new("scripts/field") => {
+                if let Some(stem) = name.strip_suffix(".lua") {
+                    self.open_script(stem);
+                } else if let Some(stem) = name.strip_suffix(".texts.json")
+                    && self.open_script(stem)
+                {
+                    self.show_message(0);
+                }
+            }
+            Source::Project if parent == Path::new("build/field") && name.ends_with(".sct") => {
+                let stem = name.trim_end_matches(".sct");
+                if self.entry(stem).is_some() && self.open_script(stem) {
+                    self.show_listing();
+                }
+            }
+            Source::Project if parent == Path::new("maps") => {
+                if let Some(map) = name.strip_prefix('a').and_then(|s| s.strip_suffix(".txt")) {
+                    let stem = format!("me{map}");
+                    if self.entry(&stem).is_some() {
+                        self.open_scene(&stem, None);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
     fn content_scripts(&mut self, ui: &mut egui::Ui) {
-        ui.label(RichText::new("● changed   + new   ⚠ does not compile   double-click: Lua").color(theme::TEXT_DIM).small());
+        ui.label(RichText::new("● changed   + new   ⚠ does not compile   double-click: open").color(theme::TEXT_DIM).small());
         let filter = self.content_filter.to_ascii_lowercase();
         let shown: Vec<&Entry> =
             self.entries.iter().filter(|e| filter.is_empty() || e.stem.to_ascii_lowercase().contains(&filter)).collect();
-        let current = self.script().map(|d| d.stem.clone());
+        let current = self.current().map(str::to_owned);
         let mut chosen: Option<(String, ContentAction)> = None;
         let row_h = ui.spacing().interact_size.y;
         egui::ScrollArea::vertical().id_salt("content-scripts").auto_shrink(false).show_rows(ui, row_h, shown.len(), |ui, range| {
@@ -1537,27 +1843,23 @@ impl App {
                 };
                 let is_current = current.as_deref().is_some_and(|c| c.eq_ignore_ascii_case(&e.stem));
                 let resp = row(ui, row_h, is_current, text);
-                if resp.double_clicked() {
-                    chosen = Some((e.stem.clone(), ContentAction::Lua));
-                } else if resp.clicked() {
-                    chosen = Some((e.stem.clone(), ContentAction::Preview));
-                }
                 let scene = crate::project::scene_of(&e.stem).is_some();
+                if resp.double_clicked() {
+                    chosen = Some((e.stem.clone(), if scene { ContentAction::Map } else { ContentAction::Script }));
+                }
                 let restorable = e.origin != Origin::Disc;
                 resp.context_menu(|ui| {
-                    if ui.button("📝 Open the Lua").clicked() {
-                        chosen = Some((e.stem.clone(), ContentAction::Lua));
+                    if scene && ui.button("🗺 Open the scene").clicked() {
+                        chosen = Some((e.stem.clone(), ContentAction::Map));
                     }
-                    if ui.button("📄 Open the listing").clicked() {
+                    if ui.button("📜 Open its script").clicked() {
+                        chosen = Some((e.stem.clone(), ContentAction::Script));
+                    }
+                    if ui.button("📄 Open its compiled listing").clicked() {
                         chosen = Some((e.stem.clone(), ContentAction::Listing));
                     }
-                    if scene {
-                        if ui.button("🗺 Open its map").clicked() {
-                            chosen = Some((e.stem.clone(), ContentAction::Map));
-                        }
-                        if ui.button("▶ Play").clicked() {
-                            chosen = Some((e.stem.clone(), ContentAction::Play));
-                        }
+                    if scene && ui.button("▶ Play").clicked() {
+                        chosen = Some((e.stem.clone(), ContentAction::Play));
                     }
                     if restorable {
                         ui.separator();
@@ -1571,21 +1873,21 @@ impl App {
         });
         if let Some((stem, what)) = chosen {
             match what {
-                ContentAction::Preview => self.open_script(&stem, false, false),
-                ContentAction::Lua => self.open_script(&stem, true, true),
+                ContentAction::Script => {
+                    self.open_script(&stem);
+                }
                 ContentAction::Listing => {
-                    self.open_script(&stem, false, true);
-                    if let Some(d) = self.script_mut() {
-                        d.view = View::Listing;
+                    if self.open_script(&stem) {
+                        self.show_listing();
                     }
                 }
                 ContentAction::Map => {
-                    self.open_script(&stem, false, false);
-                    self.show_scene(&stem, None);
+                    self.open_scene(&stem, None);
                 }
                 ContentAction::Play => {
-                    self.open_script(&stem, false, false);
-                    self.play();
+                    if self.open_scene(&stem, None) {
+                        self.play();
+                    }
                 }
                 ContentAction::Restore => self.restoring = Some(stem),
             }
@@ -1620,16 +1922,57 @@ impl App {
         }
     }
 
-    /// The Outliner: the active document's labels, objects or records.
+    /// The Hierarchy: the open scene's objects. In the Script workspace it can list the script's labels
+    /// instead, in Dialogs it lists the dialogues, in Models the file's records.
     fn outliner_ui(&mut self, ui: &mut egui::Ui) {
-        match self.kind() {
-            None => {
-                ui.label(RichText::new("Open a document: its labels, objects or records show here.").color(theme::TEXT_DIM));
+        match (self.workspace, self.view()) {
+            (Workspace::Models, _) => return self.models.outliner_ui(ui),
+            (Workspace::Dialogs, Some(_)) => {
+                if let Some(d) = self.doc.as_deref_mut()
+                    && let Some(ed) = &d.editor
+                {
+                    return d.dialogues.outline(ui, &ed.texts);
+                }
             }
-            Some(Kind::Scene) => self.scene.outliner_ui(ui),
-            Some(Kind::Models) => self.models.outliner_ui(ui),
-            Some(Kind::Lua) => self.lua_outline(ui),
-            Some(Kind::Listing) => self.listing_outline(ui),
+            (Workspace::Script, Some(View::Listing)) => return self.listing_outline(ui),
+            (Workspace::Script, Some(View::Lua)) => {
+                if self.scene.scene.is_none() {
+                    return self.lua_outline(ui);
+                }
+                ui.horizontal(|ui| {
+                    ui.selectable_value(&mut self.script_outline, false, "Objects");
+                    ui.selectable_value(&mut self.script_outline, true, "Labels");
+                });
+                if self.script_outline {
+                    return self.lua_outline(ui);
+                }
+            }
+            _ => {}
+        }
+        if self.scene.scene.is_none() {
+            ui.label(RichText::new("Open a scene: its objects show here.").color(theme::TEXT_DIM));
+            return;
+        }
+        let before = self.scene.selected;
+        let asked = self.scene.outliner_ui(ui);
+        // an object picked while an interaction is edited: its interaction, else the whole script
+        if self.scene.selected != before
+            && self.workspace == Workspace::Script
+            && self.view() == Some(View::Actors)
+            && let Some(id) = self.scene.selected.and_then(|i| self.scene.objects.get(i)).map(|o| o.id)
+            && let Some(d) = self.doc.as_deref_mut()
+            && let Some(ed) = &d.editor
+        {
+            if d.actors.has(&ed.text, id) {
+                d.actors.selected = Some(id);
+            } else {
+                d.view = View::Lua;
+            }
+        }
+        match asked {
+            Some(Outline::Script) => self.show_script(),
+            Some(Outline::Interaction(id)) => self.show_interaction(id),
+            None => {}
         }
     }
 
@@ -1698,114 +2041,157 @@ impl App {
         }
     }
 
-    /// The Details: what is selected in the active document.
+    /// The Inspector: what is selected. In a scene that is an object (or, with none selected, the scene
+    /// itself), whatever the workspace; in Dialogs the message, in a listing the instruction, in Models the
+    /// model's parts.
     fn details_ui(&mut self, ui: &mut egui::Ui) {
-        match self.kind() {
-            None => {
-                ui.label(RichText::new("Select something: an instruction, an object, a model's part.").color(theme::TEXT_DIM));
-            }
-            Some(Kind::Scene) => {
-                if let Some(a) = self.scene.details_ui(ui) {
-                    self.scene_action(a);
+        match (self.workspace, self.view()) {
+            (Workspace::Models, _) => return self.models.details_ui(ui),
+            (Workspace::Dialogs, Some(_)) => {
+                let Some(d) = self.doc.as_deref_mut() else { return };
+                let Some(ed) = &mut d.editor else { return };
+                if let Some(line) = d.dialogues.inspector(ui, ed) {
+                    self.show_line(line);
                 }
+                return;
             }
-            Some(Kind::Models) => self.models.details_ui(ui),
-            Some(Kind::Lua) => self.script_details(ui),
-            Some(Kind::Listing) => self.inspector(ui),
+            (Workspace::Script, Some(View::Listing)) => return self.instruction_inspector(ui),
+            _ => {}
         }
-    }
-
-    fn scene_action(&mut self, a: SceneAction) {
-        match a {
-            SceneAction::OpenBlock(id) => {
-                if let Some(stem) = self.scene.scene.clone() {
-                    self.open_script(&stem, true, true);
-                    if let Some(ed) = self.script_mut().and_then(|d| d.editor.as_mut()) {
-                        ed.goto_line = crate::script_help::label_line(&ed.text, &format!("M{id:05}"));
-                    }
+        if self.current().is_none() {
+            return inspector::empty(ui, "Open a scene, then select an object.");
+        }
+        // while an interaction is edited, its actor is what is selected
+        let actor = (self.workspace == Workspace::Script && self.view() == Some(View::Actors))
+            .then(|| self.doc.as_ref().and_then(|d| d.actors.selected))
+            .flatten();
+        if let Some(id) = actor {
+            self.scene.select_quietly(id);
+        }
+        let only_script = actor.filter(|id| !self.scene.objects.iter().any(|o| o.id == *id));
+        let mut ask = None;
+        if let Some(id) = only_script {
+            egui::ScrollArea::vertical().id_salt("actor-details").auto_shrink(false).show(ui, |ui| {
+                inspector::header(ui, "👤", &format!("Actor {id}"), "script", "No object with this ID in the map", theme::TEXT_DIM);
+                interaction_ui(ui, self.doc.as_deref_mut(), &Subject { id, copy_of: None, flag: None }, &mut ask);
+            });
+        } else {
+            let doc = &mut self.doc;
+            let shown = self.scene.inspector_ui(ui, &self.library.assets, &mut |ui, subject| {
+                interaction_ui(ui, doc.as_deref_mut(), subject, &mut ask);
+            });
+            if !shown {
+                self.scene_inspector(ui, &mut ask);
+            }
+        }
+        match ask {
+            Some(Ask::Script) => self.show_script(),
+            Some(Ask::Dialogs) => self.workspace = Workspace::Dialogs,
+            Some(Ask::Interaction(id)) => self.show_interaction(id),
+            Some(Ask::NewInteraction(id)) => {
+                let result = self.editor_mut().map(|ed| crate::actor_scripts::new_interaction(&mut ed.text, id));
+                match result {
+                    Some(Ok(())) => self.show_interaction(id),
+                    Some(Err(e)) => self.fail(e),
+                    None => {}
                 }
             }
-            SceneAction::Save(map, edits) => {
-                let result = self.save_map(&map, &edits);
-                let ok = result.is_ok();
-                self.scene.saved(edits, result);
-                if ok && std::mem::take(&mut self.scene.play_after_save) {
-                    self.play();
-                }
-            }
-            SceneAction::Play => self.play(),
-            SceneAction::AddBlock { id, from, flag } => {
+            Some(Ask::AddBlock { id, from, flag }) => {
                 let result = self.add_object_block(id, from, flag);
                 self.scene.status = Some(match result {
                     Ok(m) => (true, m),
                     Err(e) => (false, e),
                 });
             }
+            Some(Ask::Message(k)) => self.show_message(k),
+            Some(Ask::Line(line)) => self.show_line(line),
+            None => {}
         }
     }
 
-    /// The Details of a script open as Lua: where it comes from, its files, its scene and map.
-    fn script_details(&mut self, ui: &mut egui::Ui) {
-        let Some(d) = self.script() else { return };
-        let stem = d.stem.clone();
+    /// The Inspector with no object selected: the scene itself. What it is made of, with a way to each
+    /// part; its files, folded.
+    fn scene_inspector(&self, ui: &mut egui::Ui, ask: &mut Option<Ask>) {
+        let Some(stem) = self.current().map(str::to_owned) else { return };
         let entry = self.entry(&stem);
-        let map = self.map_of_script(&stem);
-        let mut action = None;
-        ui.label(RichText::new(format!("{stem}.sct")).heading().strong());
-        let origin = match entry.as_ref().map(|e| e.origin) {
-            Some(Origin::Disc) => "from the disc, not changed in the project",
-            Some(Origin::Modified) => "changed in the project",
-            Some(Origin::New) => "new in the project",
-            None => "?",
+        let is_scene = crate::project::scene_of(&stem).is_some();
+        let (note, note_color) = match entry.as_ref().map(|e| e.origin) {
+            Some(Origin::Disc) if self.scene.changed_objects() > 0 => ("Map changed in the project", theme::ORANGE),
+            Some(Origin::Disc) => ("As on the disc", theme::TEXT_DIM),
+            Some(Origin::Modified) => ("Changed in the project", theme::ORANGE),
+            Some(Origin::New) => ("New in the project", theme::GREEN),
+            None => ("No script", theme::TEXT_DIM),
         };
-        ui.label(RichText::new(origin).color(theme::TEXT_DIM));
-        workspace::section(ui, "Files");
-        if let Some(p) = entry.as_ref().and_then(|e| e.disc.clone()) {
-            path_label(ui, "on the disc", &p.display().to_string());
-        }
-        let lua = self.project.lua_path(&stem);
-        path_label(ui, "Lua source", &if lua.is_file() { lua.display().to_string() } else { "not in the project yet (made on the first save)".into() });
-        let sct = self.project.sct_path(&stem);
-        path_label(ui, "compiled", &if sct.is_file() { sct.display().to_string() } else { "not in the project".into() });
-        path_label(ui, "the PC port reads the project from", &format!("SOAL_SCT_DIR={}", self.project.sct_dir().display()));
-        if crate::project::scene_of(&stem).is_some() {
-            workspace::section(ui, "Scene");
-            if let Some(m) = &map {
-                ui.label(format!("loads its map {m}"));
-                if ui.button("🗺 Open the map").clicked() {
-                    action = Some(ContentAction::Map);
+        egui::ScrollArea::vertical().id_salt("scene-inspector").auto_shrink(false).show(ui, |ui| {
+            inspector::header(ui, if is_scene { "🎬" } else { "📜" }, &stem, if is_scene { "Scene" } else { "Script" }, note, note_color);
+            inspector::component(ui, "scene", "🎬", "Scene", true, |ui| {
+                if is_scene {
+                    let map = self.scene.map_name().or_else(|| self.map_of_script(&stem));
+                    let map = map.as_deref().map_or("none", |m| m.rsplit('/').next().unwrap_or(m)).to_owned();
+                    inspector::info(ui, "Map", &map);
+                    if self.scene.scene.is_some() {
+                        let changed = self.scene.changed_objects();
+                        let objects = match changed {
+                            0 => self.scene.objects.len().to_string(),
+                            n => format!("{} · {n} changed", self.scene.objects.len()),
+                        };
+                        inspector::info(ui, "Objects", &objects);
+                    }
                 }
+                if let Some(d) = &self.doc {
+                    inspector::row(ui, "Script", d.dirty(), |ui| {
+                        if ui.button("📜 Open the script").clicked() {
+                            *ask = Some(Ask::Script);
+                        }
+                    });
+                    if let Some(ed) = &d.editor {
+                        inspector::row(ui, "Dialogs", false, |ui| {
+                            if ui.button(format!("💬 {} messages", ed.texts.messages.len())).clicked() {
+                                *ask = Some(Ask::Dialogs);
+                            }
+                        });
+                    }
+                }
+            });
+            if let Some(t) = &self.trace
+                && t.is_of(&stem)
+            {
+                inspector::component(ui, "last-run", "▶", "Last run", true, |ui| {
+                    inspector::info(ui, "Instructions", &format!("{} ran", t.ran.len()));
+                    inspector::info(ui, "Retrace", &t.frame.to_string());
+                });
             }
-            if ui.add_enabled(self.play_ready(&stem).is_ok(), egui::Button::new("▶ Play this scene")).clicked() {
-                action = Some(ContentAction::Play);
+            if entry.is_some() {
+                inspector::component(ui, "files", "📁", "Files", false, |ui| {
+                    if let Some(p) = entry.as_ref().and_then(|e| e.disc.clone()) {
+                        inspector::info(ui, "On the disc", &p.display().to_string());
+                    }
+                    let lua = self.project.lua_path(&stem);
+                    inspector::info(ui, "Lua source", &if lua.is_file() { lua.display().to_string() } else { "not in the project yet (made on the first save)".into() });
+                    let sct = self.project.sct_path(&stem);
+                    inspector::info(ui, "Compiled", &if sct.is_file() { sct.display().to_string() } else { "not in the project".into() });
+                    inspector::info(ui, "The port reads", &format!("SOAL_SCT_DIR={}", self.project.sct_dir().display()));
+                });
             }
-        }
-        if let Some(t) = &self.trace
-            && t.is_of(&stem)
-        {
-            workspace::section(ui, "Last run");
-            ui.label(format!("{} instructions ran, retrace {}", t.ran.len(), t.frame));
-        }
-        match action {
-            Some(ContentAction::Map) => self.show_scene(&stem, None),
-            Some(ContentAction::Play) => self.play(),
-            _ => {}
-        }
+            if self.scene.scene.is_some() {
+                ui.add_space(6.0);
+                inspector::hint(ui, "Select an object in the Hierarchy or in the view to inspect it.");
+            }
+        });
     }
 
-    /// The Details of a listing: the instruction selected.
-    fn inspector(&self, ui: &mut egui::Ui) {
+    /// The Inspector of a listing: the instruction selected. Its text first; how it is encoded, folded.
+    fn instruction_inspector(&self, ui: &mut egui::Ui) {
         let Some(d) = self.script() else { return };
         let (Some(doc), Some(i)) = (&d.listing, d.selected) else {
-            ui.label(RichText::new("Click a line of the listing to inspect it.").color(theme::TEXT_DIM));
-            return;
+            return inspector::empty(ui, "Click a line of the listing to inspect it.");
         };
         let row = &doc.listing.rows[i];
         let Some(ins) = row.instr.and_then(|s| doc.an.instrs.get(&s)) else {
             if let Some(a) = row.addr {
-                ui.label(format!("word {a}"));
+                inspector::header(ui, "📄", &format!("word {a}"), "Listing", "", theme::TEXT_DIM);
                 for l in doc.script.labels.iter().filter(|l| (l.offset / 4) as usize == a) {
-                    ui.label(format!("label #{}  {}  (byte offset {})", l.index, l.name, l.offset));
+                    inspector::info(ui, &format!("label #{}", l.index), &format!("{}  (byte offset {})", l.name, l.offset));
                 }
             }
             return;
@@ -1813,32 +2199,8 @@ impl App {
         let op = &OPS[ins.op];
         let words = &doc.script.words;
         egui::ScrollArea::vertical().id_salt("inspector").auto_shrink(false).show(ui, |ui| {
-            ui.label(RichText::new(view::mnemonic(ins.op)).heading().strong().color(color(Style::Command)));
-            workspace::section(ui, "Instruction");
-            egui::Grid::new("facts").num_columns(2).striped(true).show(ui, |ui| {
-                let mut fact = |k: &str, v: String| {
-                    ui.label(RichText::new(k).color(theme::TEXT_DIM));
-                    ui.label(v);
-                    ui.end_row();
-                };
-                fact("words", format!("{}..{}", ins.start, ins.end));
-                fact("opcode", format!("{}  {}", ins.op, view::mnemonic(ins.op)));
-                fact("name", provenance(op));
-                fact("handler", op.handler.to_string());
-                fact("operands", if op.grammar.is_empty() { "-".into() } else { op.grammar.to_string() });
-                fact("continue flag", op.cont.to_string());
-                fact("tag", format!("0x{:04X}", op.tag));
-                fact("parallel prefix", ins.parallel.to_string());
-                fact(
-                    "main thread",
-                    if ins.parallel || op.cont { "continues at once".into() } else { "waits while this runs".into() },
-                );
-                if ins.swapped {
-                    fact("opcode word", "little-endian (swapped at run time)".into());
-                }
-            });
+            inspector::header(ui, "📄", &view::mnemonic(ins.op), "Instruction", &provenance(op), theme::TEXT_DIM);
             if !op.note.is_empty() {
-                ui.add_space(6.0);
                 ui.label(RichText::new(op.note).italics());
             }
             for note in &ins.notes {
@@ -1847,27 +2209,42 @@ impl App {
             for o in ins.operands.iter().filter(|o| o.kind == sct::Kind::Ptr) {
                 let addr = sct::relative(o.first, words[o.first]);
                 if let Some(d) = text::text_block(&doc.an, words, addr) {
-                    workspace::section(ui, "Text");
-                    if let Some(s) = &d.speaker {
-                        ui.label(RichText::new(s).color(color(Style::Speaker)).strong());
-                    }
-                    for line in &d.lines {
-                        ui.label(RichText::new(line).color(color(Style::Text)));
-                    }
-                    if !d.markers.is_empty() {
-                        ui.label(RichText::new(format!("markers: {}", d.markers.join(" "))).color(color(Style::Dim)));
-                    }
+                    inspector::component(ui, ("text", o.first), "💬", "Text", true, |ui| {
+                        if let Some(s) = &d.speaker {
+                            ui.label(RichText::new(s).color(color(Style::Speaker)).strong());
+                        }
+                        for line in &d.lines {
+                            ui.label(RichText::new(line).color(color(Style::Text)));
+                        }
+                        if !d.markers.is_empty() {
+                            ui.label(RichText::new(format!("markers: {}", d.markers.join(" "))).color(color(Style::Dim)));
+                        }
+                    });
                 }
             }
-            workspace::section(ui, "Raw words");
-            let end = ins.end.min(ins.start + 96);
-            for chunk in (ins.start..end).collect::<Vec<_>>().chunks(3) {
-                let line: Vec<String> = chunk.iter().map(|&k| format!("{:08x}", words[k])).collect();
-                ui.label(RichText::new(format!("{:>7}  {}", chunk[0], line.join(" "))).monospace());
-            }
-            if ins.end > end {
-                ui.label(RichText::new(format!("… {} more words", ins.end - end)).color(color(Style::Dim)));
-            }
+            inspector::component(ui, "instruction", "ℹ", "Details", false, |ui| {
+                inspector::info(ui, "Words", &format!("{}..{}", ins.start, ins.end));
+                inspector::info(ui, "Opcode", &format!("{}  {}", ins.op, view::mnemonic(ins.op)));
+                inspector::info(ui, "Handler", op.handler);
+                inspector::info(ui, "Operands", if op.grammar.is_empty() { "-" } else { op.grammar });
+                inspector::info(ui, "Continue flag", &op.cont.to_string());
+                inspector::info(ui, "Tag", &format!("0x{:04X}", op.tag));
+                inspector::info(ui, "Parallel prefix", &ins.parallel.to_string());
+                inspector::info(ui, "Main thread", if ins.parallel || op.cont { "continues at once" } else { "waits while this runs" });
+                if ins.swapped {
+                    inspector::info(ui, "Opcode word", "little-endian (swapped at run time)");
+                }
+            });
+            inspector::component(ui, "raw-words", "", "Raw words", false, |ui| {
+                let end = ins.end.min(ins.start + 96);
+                for chunk in (ins.start..end).collect::<Vec<_>>().chunks(3) {
+                    let line: Vec<String> = chunk.iter().map(|&k| format!("{:08x}", words[k])).collect();
+                    ui.label(RichText::new(format!("{:>7}  {}", chunk[0], line.join(" "))).monospace());
+                }
+                if ins.end > end {
+                    ui.label(RichText::new(format!("… {} more words", ins.end - end)).color(color(Style::Dim)));
+                }
+            });
         });
     }
 
@@ -1911,15 +2288,16 @@ impl App {
         if let Some(k) = chosen {
             let p = &problems[k];
             if let Some((stem, line)) = p.lua.clone() {
-                self.open_script(&stem, true, true);
-                if let Some(ed) = self.script_mut().and_then(|d| d.editor.as_mut()) {
+                if self.open_script(&stem)
+                    && let Some(ed) = self.editor_mut()
+                {
                     ed.goto_line = line.or(ed.goto_line);
                 }
-            } else if let Some(row) = p.row
-                && let Some(d) = self.script_mut()
-            {
-                d.view = View::Listing;
-                d.go(row);
+            } else if let Some(row) = p.row {
+                self.show_listing();
+                if let Some(d) = self.script_mut() {
+                    d.go(row);
+                }
             }
         }
     }
@@ -1928,31 +2306,30 @@ impl App {
         egui::Frame::NONE.fill(theme::PANEL).inner_margin(egui::Margin::symmetric(6, 4))
     }
 
-    /// The left and bottom docks, and the right side with its upper and lower docks.
+    /// The two sidebars and the bottom dock.
     fn docks(&mut self, ui: &mut egui::Ui) {
         let salt = self.panel_salt;
-        if self.layout.active(Dock::Left).is_some() {
-            let panel = egui::Panel::left(("dock-left", salt)).resizable(true).default_size(250.0).min_size(160.0);
-            panel.frame(Self::dock_frame()).show(ui, |ui| self.dock_contents(ui, Dock::Left));
-        }
-        let upper = self.layout.active(Dock::Right).is_some();
-        let lower = self.layout.active(Dock::RightLower).is_some();
-        if upper || lower {
-            let panel = egui::Panel::right(("dock-right", salt)).resizable(true).default_size(380.0).min_size(180.0);
-            panel.frame(egui::Frame::NONE.fill(theme::BORDER)).show(ui, |ui| {
+        for (left, top, bottom, width) in [
+            (true, Dock::Left, Dock::LeftLower, 260.0),
+            (false, Dock::Right, Dock::RightLower, 320.0),
+        ] {
+            let upper = self.layout.active(top).is_some();
+            let lower = self.layout.active(bottom).is_some();
+            if !upper && !lower { continue; }
+            let side = if left { egui::Panel::left(("dock-left", salt)) } else { egui::Panel::right(("dock-right", salt)) };
+            side.resizable(true).default_size(width).min_size(180.0).frame(egui::Frame::NONE.fill(theme::BORDER)).show(ui, |ui| {
                 if upper && lower {
-                    let height = ui.available_height() * 0.38;
-                    let top = egui::Panel::top(("dock-right-upper", salt)).resizable(true).default_size(height).min_size(80.0);
-                    top.frame(Self::dock_frame()).show(ui, |ui| self.dock_contents(ui, Dock::Right));
-                    egui::CentralPanel::default().frame(Self::dock_frame()).show(ui, |ui| self.dock_contents(ui, Dock::RightLower));
-                } else {
-                    let dock = if upper { Dock::Right } else { Dock::RightLower };
-                    egui::CentralPanel::default().frame(Self::dock_frame()).show(ui, |ui| self.dock_contents(ui, dock));
+                    let height = ui.available_height() * 0.52;
+                    egui::Panel::top(("side-upper", left, salt)).resizable(true).default_size(height).min_size(85.0)
+                        .frame(Self::dock_frame()).show(ui, |ui| self.dock_contents(ui, top));
                 }
+                egui::CentralPanel::default().frame(Self::dock_frame()).show(ui, |ui| {
+                    self.dock_contents(ui, if lower { bottom } else { top });
+                });
             });
         }
         if self.layout.active(Dock::Bottom).is_some() {
-            let panel = egui::Panel::bottom(("dock-bottom", salt)).resizable(true).default_size(170.0).min_size(70.0);
+            let panel = egui::Panel::bottom(("dock-bottom", salt)).resizable(true).default_size(240.0).min_size(70.0);
             panel.frame(Self::dock_frame()).show(ui, |ui| self.dock_contents(ui, Dock::Bottom));
         }
     }
@@ -1984,152 +2361,41 @@ impl App {
         }
     }
 
-    fn set_split(&mut self, split: Split) {
-        self.split = split;
-        self.beside_for = None;
-    }
-
-    /// The document area: one pane, or two.
-    fn documents(&mut self, ui: &mut egui::Ui) {
-        self.follow_script();
-        if self.active < self.tabs.len() {
-            let p = self.pane_of(self.active);
-            self.shown[p] = Some(self.active);
-        }
-        let salt = self.panel_salt;
-        let line = egui::Frame::NONE.fill(theme::BORDER);
-        match self.split {
-            Split::None => return self.pane(ui, None),
-            Split::SideBySide => {
-                let half = ui.available_width() * 0.5;
-                egui::Panel::right(("doc-pane-2", salt))
-                    .resizable(true)
-                    .default_size(half)
-                    .min_size(240.0)
-                    .frame(line.inner_margin(egui::Margin { left: 2, ..Default::default() }))
-                    .show(ui, |ui| self.pane(ui, Some(1)));
-            }
-            Split::Stacked => {
-                let half = ui.available_height() * 0.5;
-                egui::Panel::bottom(("doc-pane-2-below", salt))
-                    .resizable(true)
-                    .default_size(half)
-                    .min_size(160.0)
-                    .frame(line.inner_margin(egui::Margin { top: 2, ..Default::default() }))
-                    .show(ui, |ui| self.pane(ui, Some(1)));
-            }
-        }
-        egui::CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| self.pane(ui, Some(0)));
-    }
-
-    /// A pane of documents: its tabs and the one shown. `None`: the only pane, with every document.
-    fn pane(&mut self, ui: &mut egui::Ui, pane: Option<usize>) {
-        let docs: Vec<usize> = (0..self.tabs.len()).filter(|&i| pane.is_none_or(|p| self.pane_of(i) == p)).collect();
-        let shown = match pane {
-            None => (self.active < self.tabs.len()).then_some(self.active),
-            Some(p) => self.shown[p].filter(|i| docs.contains(i)).or(docs.first().copied()),
-        };
-        let focused = shown.is_some() && shown == Some(self.active);
-        let area = ui.max_rect();
-        let mut activate = None;
-        let mut close = None;
-        let mut close_others = None;
+    /// The main screen: what is open (the scene, or in Models the model file) and its workspace.
+    fn main_screen(&mut self, ui: &mut egui::Ui) {
+        let mut close = false;
         egui::Frame::NONE.fill(theme::BASE).inner_margin(egui::Margin { left: 4, right: 4, top: 4, bottom: 0 }).show(ui, |ui| {
             ui.set_width(ui.available_width());
-            egui::ScrollArea::horizontal().id_salt(("doc-tabs", pane)).show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 1.0;
-                    for &i in &docs {
-                        let t = &self.tabs[i];
-                        let mut text = RichText::new(self.title(t));
-                        if t.preview {
-                            text = text.italics();
-                        }
-                        let (resp, closed) = workspace::tab(ui, ui.scope_id().with(("doc-tab", i)), Some(i) == shown, text, true);
-                        if resp.clicked() {
-                            activate = Some((i, false));
-                        }
-                        if resp.double_clicked() {
-                            activate = Some((i, true));
-                        }
-                        if closed {
-                            close = Some(i);
-                        }
-                        let resp = if t.preview { resp.on_hover_text("preview: the next script you click opens here; double-click keeps it") } else { resp };
-                        resp.context_menu(|ui| {
-                            if ui.button("Close").clicked() {
-                                close = Some(i);
-                            }
-                            if ui.button("Close the others").clicked() {
-                                close_others = Some(i);
-                            }
-                        });
-                    }
-                    if docs.is_empty() {
-                        ui.add_space(30.0);
-                    }
-                });
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 1.0;
+                if self.workspace == Workspace::Models {
+                    let name = self.models.file_name().rsplit('/').next().filter(|n| !n.is_empty()).unwrap_or("Models").to_owned();
+                    workspace::tab(ui, ui.scope_id().with("models-tab"), true, RichText::new(format!("📦 {name}")), false);
+                } else if let Some(stem) = self.current() {
+                    let dot = if self.any_dirty() { " ●" } else { "" };
+                    let title = RichText::new(format!("🎬 {stem}{dot}"));
+                    let (resp, closed) = workspace::tab(ui, ui.scope_id().with("scene-tab"), true, title, true);
+                    resp.on_hover_text("the open scene: its map, its script and its dialogues");
+                    close = closed;
+                } else {
+                    ui.add_space(30.0);
+                    ui.allocate_space(egui::vec2(0.0, 26.0));
+                }
             });
         });
-        if pane.is_some() && focused {
-            // the pane that the toolbar, the Outliner and the Details speak of
-            let top = egui::Rect::from_min_size(area.min, egui::vec2(area.width(), 2.0));
-            ui.painter().rect_filled(top, 0.0, theme::ACCENT);
-        }
         let frame = egui::Frame::NONE.fill(theme::DOC).inner_margin(egui::Margin::symmetric(8, 6));
         frame.show(ui, |ui| {
             ui.set_min_size(ui.available_size());
-            match shown {
-                Some(i) => self.document_body(ui, i),
-                None if pane == Some(1) => {
-                    ui.centered_and_justified(|ui| {
-                        ui.label(RichText::new("The map of the script shown appears here (View → Show the map of the script shown beside it), and so do the maps and model files you open.").color(theme::TEXT_DIM));
-                    });
-                }
-                None => self.welcome(ui),
+            match self.workspace {
+                Workspace::Models => self.models.viewport_ui(ui),
+                _ if self.current().is_none() => self.welcome(ui),
+                Workspace::Scene => self.scene_screen(ui),
+                Workspace::Script => self.script_screen(ui),
+                Workspace::Dialogs => self.dialogs_screen(ui),
             }
         });
-        // a click anywhere in a pane brings its document to the front
-        if let Some(i) = shown
-            && i != self.active
-            && ui.input(|inp| inp.pointer.any_pressed() && inp.pointer.interact_pos().is_some_and(|p| area.contains(p)))
-        {
-            self.active = i;
-        }
-        if let Some((i, pin)) = activate {
-            self.active = i;
-            if pin {
-                self.tabs[i].preview = false;
-            }
-        }
-        if let Some(i) = close {
-            self.close_tab(i, false);
-        }
-        if let Some(keep) = close_others {
-            for i in (0..self.tabs.len()).rev() {
-                if i != keep && docs.contains(&i) && !self.dirty(&self.tabs[i]) {
-                    self.close_tab(i, true);
-                }
-            }
-            self.active = self.active.min(self.tabs.len().saturating_sub(1));
-        }
-    }
-
-    /// Document `i`: a script, the scene, the model file.
-    fn document_body(&mut self, ui: &mut egui::Ui, i: usize) {
-        match &self.tabs[i].doc {
-            Document::Script(_) => self.script_ui(ui, i),
-            Document::Scene => {
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new(format!("Scene {}", self.scene.scene.clone().unwrap_or_default())).strong());
-                    ui.label(RichText::new(self.scene.map_name().unwrap_or_default()).color(theme::TEXT_DIM));
-                    if ui.small_button("⟲ Frame all").clicked() {
-                        self.scene.reset_view();
-                    }
-                });
-                self.scene.viewport_ui(ui);
-            }
-            Document::Models => self.models.viewport_ui(ui),
+        if close {
+            self.close(false);
         }
     }
 
@@ -2138,8 +2404,12 @@ impl App {
             ui.add_space(ui.available_height() * 0.25);
             ui.label(RichText::new("Skies of Arcadia Legends editor").size(22.0).color(theme::TEXT_STRONG));
             ui.add_space(8.0);
-            ui.label(RichText::new("Open a script or a model file from Content: a click shows it, a double click opens a script's Lua.").color(theme::TEXT_DIM));
-            ui.label(RichText::new("F5 starts the scene of the document shown in the PC port.").color(theme::TEXT_DIM));
+            if self.files.is_empty() {
+                self.no_disc_ui(ui);
+                return;
+            }
+            ui.label(RichText::new("Double-click a scene in the Library to open it: its map, its script and its dialogues.").color(theme::TEXT_DIM));
+            ui.label(RichText::new("The buttons at the top switch between them. F5 starts the open scene in the PC port.").color(theme::TEXT_DIM));
             ui.add_space(12.0);
             if ui.button("➕ New script…").clicked() {
                 self.new_script();
@@ -2147,331 +2417,203 @@ impl App {
         });
     }
 
-    fn script_ui(&mut self, ui: &mut egui::Ui, i: usize) {
+    /// Shown while no game files are loaded: why, and a way to choose their folder.
+    fn no_disc_ui(&mut self, ui: &mut egui::Ui) {
+        ui.label(RichText::new("The game's files were not found, so there are no scenes to list.").color(theme::ORANGE));
+        ui.label(RichText::new("Extract your disc (the repository's README: dtk disc extract … build/disc-extract), or choose the folder that holds field/.").color(theme::TEXT_DIM));
+        ui.add_space(6.0);
+        if ui.button("📁 Choose the game files folder…").clicked() {
+            self.choose_root();
+        }
+    }
+
+    /// Ask for the folder of the extracted disc and load it.
+    fn choose_root(&mut self) {
+        let Some(dir) = rfd::FileDialog::new().set_title("The extracted disc: the folder that holds field/").pick_folder() else { return };
+        match paths::locate(Some(&dir)) {
+            Ok(d) => self.set_root(d),
+            Err(e) => self.fail(e),
+        }
+    }
+
+    /// The Scene workspace: the map, drawn with every object in place.
+    fn scene_screen(&mut self, ui: &mut egui::Ui) {
+        if self.scene.scene.is_none() {
+            let stem = self.current().unwrap_or_default().to_owned();
+            let why = self.scene.error.clone().unwrap_or_else(|| "it is not a scene (meNNNx)".into());
+            ui.centered_and_justified(|ui| {
+                ui.label(RichText::new(format!("{stem} has no map to show: {why}")).color(theme::TEXT_DIM));
+            });
+            return;
+        }
+        ui.horizontal(|ui| {
+            if ui.add_enabled(self.scene.selected.is_some(), egui::Button::new("Frame (F)").small()).clicked() {
+                self.scene.frame_selected();
+            }
+            let isolate = egui::Button::selectable(self.scene.isolated(), "Isolate").small();
+            if ui.add_enabled(self.scene.selected.is_some(), isolate).on_hover_text("Show only this object; click again to restore the view").clicked() {
+                self.scene.toggle_isolation();
+            }
+            if ui.small_button("⟲ Frame all").clicked() {
+                self.scene.reset_view();
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let map = self.scene.map_name().unwrap_or_default();
+                ui.label(RichText::new(format!("{} · {} objects", map.rsplit('/').next().unwrap_or(&map), self.scene.objects.len())).small().color(theme::TEXT_DIM));
+            });
+        });
+        self.scene.viewport_ui(ui);
+    }
+
+    /// The Script workspace: the scene's script as its Lua source, one object's interaction by itself, or
+    /// the compiled listing.
+    fn script_screen(&mut self, ui: &mut egui::Ui) {
+        let Some(d) = self.doc.as_deref() else {
+            ui.centered_and_justified(|ui| ui.label(RichText::new("This scene has no script.").color(theme::TEXT_DIM)));
+            return;
+        };
+        let view = self.view().unwrap_or(View::Lua);
+        let source = d.editor.is_some();
+        let scene = crate::project::scene_of(&d.stem).is_some();
+        let can_go_back = !d.back.is_empty();
         let mut switch = None;
         let mut back = false;
-        if let Some(Tab { doc: Document::Script(d), .. }) = self.tabs.get(i) {
-            let view = if d.editor.is_some() { d.view } else { View::Listing };
-            let can_go_back = !d.back.is_empty();
-            let count = d.editor.as_ref().map(|e| e.texts.messages.len());
-            ui.horizontal(|ui| {
-                if ui.add(egui::Button::selectable(view == View::Listing, "📄 Listing")).on_hover_text("the compiled script, word by word").clicked() {
-                    switch = Some(View::Listing);
-                }
-                if ui.add(egui::Button::selectable(view == View::Lua, "📝 Lua")).on_hover_text("the script's source: edit, save and compile").clicked() {
-                    switch = Some(View::Lua);
-                }
-                let texts = match count {
-                    Some(n) => format!("💬 Texts ({n})"),
-                    None => "💬 Texts".to_string(),
-                };
-                if ui.add(egui::Button::selectable(view == View::Texts, texts)).on_hover_text("the script's messages, one record each: what PRINT_MES and SELECT show").clicked() {
-                    switch = Some(View::Texts);
+        ui.horizontal(|ui| {
+            if ui.add_enabled(source, egui::Button::selectable(view == View::Lua, "Scene script")).on_hover_text("the whole script: edit, save and compile").clicked() {
+                switch = Some(View::Lua);
+            }
+            if scene
+                && ui.add_enabled(source, egui::Button::selectable(view == View::Actors, "Interactions")).on_hover_text("one object's event block at a time").clicked()
+            {
+                switch = Some(View::Actors);
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui.add(egui::Button::selectable(view == View::Listing, "📄 Compiled").small()).on_hover_text("the compiled script, word by word").clicked() {
+                    switch = Some(if view == View::Listing { View::Lua } else { View::Listing });
                 }
                 if view == View::Listing && can_go_back && ui.small_button("◀ Back").clicked() {
                     back = true;
                 }
             });
-        }
-        if back || switch.is_some() {
-            self.active = i;
-        }
+        });
         if back {
             self.listing_back();
         }
         match switch {
-            Some(View::Lua) => {
-                let stem = self.script().map(|d| d.stem.clone()).unwrap_or_default();
-                self.open_script(&stem, true, true);
-            }
-            Some(View::Listing) => {
-                if let Some(d) = self.script_mut() {
-                    d.view = View::Listing;
-                }
-            }
-            Some(View::Texts) => {
-                // the messages come with the Lua text
-                let stem = self.script().map(|d| d.stem.clone()).unwrap_or_default();
-                self.open_script(&stem, true, true);
-                if let Some(d) = self.script_mut() {
-                    d.view = View::Texts;
+            Some(View::Listing) => self.show_listing(),
+            Some(View::Lua) => self.show_script(),
+            Some(View::Actors) => {
+                if let Some(d) = &mut self.doc {
+                    d.view = View::Actors;
                 }
             }
             None => {}
         }
-        if matches!(self.tabs.get(i), Some(Tab { doc: Document::Script(d), .. }) if d.view == View::Texts && d.editor.is_some()) {
-            return self.texts_ui(ui, i);
-        }
-        let Some(Tab { doc: Document::Script(d), .. }) = self.tabs.get_mut(i) else { return };
-        if d.view == View::Lua
-            && let Some(ed) = &mut d.editor
-        {
-            let port = if self.play.is_some() { None } else { Some(self.port_end.as_deref().unwrap_or("the port is not running")) };
-            let action = if self.monaco_off.is_none() && crate::monaco::available() {
-                // the text is Monaco, placed over the rest of the document after the frame (sync_monaco)
-                let (action, _) = ed.header(ui, self.trace.as_ref(), port);
-                let rect = ui.available_rect_before_wrap();
-                ui.allocate_rect(rect, egui::Sense::hover());
-                self.monaco_slot = Some((rect, i));
-                action
-            } else {
-                ed.ui(ui, self.trace.as_ref(), port)
-            };
-            let stem = d.stem.clone();
-            match action {
-                Action::Save => {
-                    self.save_script(i);
-                }
-                Action::Remove => self.restoring = Some(stem.clone()),
-                Action::Scene(object) => self.show_scene(&stem, object),
-                Action::None => {}
-            }
-            return;
-        }
-        let (select, jump) = listing(ui, d);
-        if let Some(r) = jump {
-            d.go(r);
-        } else if let Some(r) = select {
-            d.selected = Some(r);
-        }
-    }
-
-    /// Show message `k` of document `i` in its Texts tab.
-    fn show_message(&mut self, i: usize, k: usize) {
-        self.active = i;
-        if let Document::Script(d) = &mut self.tabs[i].doc {
-            d.view = View::Texts;
-            d.text_sel = Some(k);
-            d.text_scroll = true;
-            d.text_filter.clear();
-            d.text_id = d.editor.as_ref().and_then(|e| e.texts.messages.get(k)).map(|m| m.id.clone()).unwrap_or_default();
-        }
-    }
-
-    /// The Texts tab: the script's messages as records (`<name>.texts.json`), a list and the one selected.
-    fn texts_ui(&mut self, ui: &mut egui::Ui, i: usize) {
-        use crate::sct::messages::Message;
-        let port = if self.play.is_some() { None } else { Some(self.port_end.as_deref().unwrap_or("the port is not running")) };
-        let trace = self.trace.clone();
-        let Some(Tab { doc: Document::Script(d), .. }) = self.tabs.get_mut(i) else { return };
-        let ScriptDoc { stem, editor, text_sel, text_filter, text_id, text_scroll, view, .. } = &mut **d;
-        let Some(ed) = editor else { return };
-        let (action, _) = ed.header(ui, trace.as_ref(), port);
-        let stem = stem.clone();
-        let n = ed.texts.messages.len();
-        if text_sel.is_some_and(|k| k >= n) {
-            *text_sel = None;
-        }
-        let (mut pick, mut add, mut dup, mut del, mut goto, mut fail) = (None, false, false, false, None, None);
-        // the list
-        egui::Panel::left(("texts-list", &stem))
-            .resizable(true)
-            .default_size(440.0)
-            .min_size(240.0)
-            .frame(egui::Frame::NONE.inner_margin(egui::Margin { right: 8, ..Default::default() }))
-            .show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    if ui.button("➕ New message").on_hover_text("after the one selected, with the next id").clicked() {
-                        add = true;
-                    }
-                    ui.add(egui::TextEdit::singleline(text_filter).hint_text("🔍 id or text").desired_width(f32::INFINITY));
-                });
-                let filter = text_filter.to_lowercase();
-                let shown: Vec<usize> = (0..n)
-                    .filter(|&k| {
-                        let m = &ed.texts.messages[k];
-                        filter.is_empty() || m.id.to_lowercase().contains(&filter) || m.text.to_lowercase().contains(&filter)
-                    })
-                    .collect();
-                let what = if n == 0 {
-                    "no messages apart: this script keeps them in its Lua text, or has none".to_string()
+        match self.view() {
+            Some(View::Actors) => self.actors_ui(ui),
+            Some(View::Lua) => {
+                let port = if self.play.is_some() { None } else { Some(self.port_end.as_deref().unwrap_or("the port is not running")) };
+                let Some(d) = self.doc.as_deref_mut() else { return };
+                let Some(ed) = &mut d.editor else { return };
+                let action = if self.monaco_off.is_none() && crate::monaco::available() {
+                    // the text is Monaco, placed over the rest of the screen after the frame (sync_monaco)
+                    let (action, _) = ed.header(ui, self.trace.as_ref(), port);
+                    let rect = ui.available_rect_before_wrap();
+                    ui.allocate_rect(rect, egui::Sense::hover());
+                    self.monaco_slot = Some(rect);
+                    action
                 } else {
-                    format!("{} of {n} messages", shown.len())
+                    ed.ui(ui, self.trace.as_ref(), port)
                 };
-                ui.label(RichText::new(what).small().color(theme::TEXT_DIM));
-                if n == 0 {
-                    let tip = "take the message blocks (::id:: and text(…)) out of the Lua text into this list; \
-                               the rest of the text stays as written, and they compile back where they were";
-                    if ui.button("⇥ Move the Lua text's messages here").on_hover_text(tip).clicked() {
-                        let (code, texts) = crate::sct::messages::split_text(&ed.text);
-                        if texts.is_empty() {
-                            fail = Some("the Lua text has no message block that can move".to_string());
-                        } else {
-                            ed.text = code;
-                            ed.texts = texts;
-                        }
-                    }
+                self.editor_action(action);
+            }
+            Some(View::Listing) => {
+                let Some(d) = self.doc.as_deref_mut() else { return };
+                let (select, jump) = listing(ui, d);
+                if let Some(r) = jump {
+                    d.go(r);
+                } else if let Some(r) = select {
+                    d.selected = Some(r);
                 }
-                let row_h = ui.text_style_height(&egui::TextStyle::Body) + 6.0;
-                let mut area = egui::ScrollArea::vertical().id_salt(("texts-scroll", &stem)).auto_shrink(false);
-                if *text_scroll
-                    && let Some(pos) = text_sel.and_then(|k| shown.iter().position(|&s| s == k))
-                {
-                    area = area.vertical_scroll_offset((pos as f32 - 5.0).max(0.0) * (row_h + ui.spacing().item_spacing.y));
-                }
-                *text_scroll = false;
-                area.show_rows(ui, row_h, shown.len(), |ui, range| {
-                    for &k in &shown[range] {
-                        let m = &ed.texts.messages[k];
-                        let text = RichText::new(format!("{}   {}", m.id, crate::script_help::message_preview(m)));
-                        if row(ui, row_h, *text_sel == Some(k), text).clicked() {
-                            pick = Some(k);
-                        }
-                    }
-                });
-            });
-        // the message selected
-        egui::CentralPanel::default().frame(egui::Frame::NONE.inner_margin(egui::Margin { left: 8, ..Default::default() })).show(ui, |ui| {
-            let Some(k) = *text_sel else {
-                ui.centered_and_justified(|ui| {
-                    ui.label(RichText::new("Choose a message in the list, or make a new one.").color(theme::TEXT_DIM));
-                });
-                return;
-            };
-            egui::ScrollArea::vertical().id_salt(("text-detail", &stem)).auto_shrink(false).show(ui, |ui| {
-                let old = ed.texts.messages[k].id.clone();
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new("ID").strong());
-                    let field = ui.add(egui::TextEdit::singleline(text_id).desired_width(200.0).font(egui::TextStyle::Monospace));
-                    let changed = text_id.trim() != old;
-                    let enter = field.lost_focus() && ui.input(|inp| inp.key_pressed(egui::Key::Enter));
-                    if changed && (ui.button("Rename").clicked() || enter) {
-                        let new = text_id.trim().to_string();
-                        match crate::sct::messages::check_id(&new) {
-                            Err(e) => fail = Some(e),
-                            Ok(()) if ed.texts.get(&new).is_some() || crate::script_help::label_line(&ed.text, &new).is_some() => {
-                                fail = Some(format!("{new} is the name of something else in this script already"))
-                            }
-                            Ok(()) => {
-                                ed.texts.messages[k].id = new.clone();
-                                ed.text = replace_word(&ed.text, &old, &new);
-                                *text_id = new;
-                            }
-                        }
-                    }
-                    if changed {
-                        ui.label(RichText::new("Rename: the script's PRINT_MES and SELECT follow").small().color(theme::TEXT_DIM));
-                    }
-                });
-                let uses = word_lines(&ed.text, &ed.texts.messages[k].id);
-                let m = &mut ed.texts.messages[k];
-                crate::workspace::section(ui, "Text");
-                ui.label(
-                    RichText::new("\\h(《Name》) names who speaks; a new line here is a new line in the box; \\e ends it, as in the disc's messages")
-                        .small()
-                        .color(theme::TEXT_DIM),
-                );
-                ui.add(egui::TextEdit::multiline(&mut m.text).code_editor().desired_rows(6).desired_width(f32::INFINITY));
-                if crate::sct::lua::lua_to_text(&m.text).is_none() {
-                    ui.colored_label(theme::RED, "the text has characters the game's Shift-JIS cannot hold");
-                }
-                crate::workspace::section(ui, "In the game's box");
-                let box_text = crate::sct::text::dialogue(&m.text.replace('\n', "\\n"));
-                egui::Frame::NONE
-                    .fill(Color32::from_rgb(22, 30, 54))
-                    .stroke(egui::Stroke::new(1.0, Color32::from_rgb(96, 116, 168)))
-                    .corner_radius(4)
-                    .inner_margin(egui::Margin::symmetric(14, 10))
-                    .show(ui, |ui| {
-                        ui.set_width(ui.available_width().min(560.0));
-                        if let Some(who) = &box_text.speaker {
-                            ui.label(RichText::new(who).strong().color(Color32::from_rgb(255, 214, 120)));
-                        }
-                        for l in &box_text.lines {
-                            ui.label(RichText::new(l).color(Color32::WHITE));
-                        }
-                    });
-                crate::workspace::section(ui, "Shown by");
-                if uses.is_empty() {
-                    ui.label(RichText::new("no line of the script shows it: PRINT_MES(name, default2) does").color(theme::TEXT_DIM));
-                }
-                for (line, text) in &uses {
-                    let label = egui::Label::new(RichText::new(format!("line {line}: {}", text.trim())).monospace()).sense(egui::Sense::click());
-                    if ui.add(label).on_hover_text("show it in the Lua").clicked() {
-                        goto = Some(*line);
-                    }
-                }
-                crate::workspace::section(ui, "Placed");
-                ui.label(
-                    RichText::new(match &m.before {
-                        Some(b) => format!("compiled in before ::{b}::, where the disc has it"),
-                        None => "compiled in at the end of the script".to_string(),
-                    })
-                    .color(theme::TEXT_DIM),
-                );
-                ui.horizontal(|ui| {
-                    ui.label("skip header");
-                    let mut h = m.header.clone().unwrap_or_default();
-                    let tip = "the expression of the block's skip header: 1 in the disc's messages; empty: none";
-                    if ui.add(egui::TextEdit::singleline(&mut h).desired_width(80.0)).on_hover_text(tip).changed() {
-                        m.header = if h.trim().is_empty() { None } else { Some(h) };
-                    }
-                });
-                ui.add_space(8.0);
-                ui.horizontal(|ui| {
-                    dup = ui.button("⧉ Duplicate").on_hover_text("a copy after it, with the next id").clicked();
-                    let tip = if uses.is_empty() { "delete it" } else { "delete it: the lines that show it will not compile until they change" };
-                    del = ui.button("🗑 Delete").on_hover_text(tip).clicked();
-                });
-            });
-        });
-        if let Some(k) = pick {
-            *text_sel = Some(k);
-            *text_id = ed.texts.messages[k].id.clone();
+            }
+            None => {}
         }
-        if add || dup {
-            let base = text_sel.map(|k| ed.texts.messages[k].clone());
-            let id = ed.texts.next_id(base.as_ref().map(|m| m.id.as_str()));
-            let text = match (&base, dup) {
-                (Some(b), true) => b.text.clone(),
-                (Some(b), false) => match crate::sct::text::dialogue(&b.text.replace('\n', "\\n")).speaker {
-                    Some(who) => format!("\\h(《{who}》)…\\e"),
-                    None => "…\\e".to_string(),
-                },
-                (None, _) => "…\\e".to_string(),
-            };
-            let header = base.as_ref().map_or(Some("1".to_string()), |b| b.header.clone());
-            let before = base.as_ref().and_then(|b| b.before.clone());
-            let at = text_sel.map_or(ed.texts.messages.len(), |k| k + 1);
-            ed.texts.messages.insert(at, Message { id: id.clone(), text, header, before });
-            *text_sel = Some(at);
-            *text_id = id;
-            *text_scroll = true;
-        }
-        if del && let Some(k) = *text_sel {
-            ed.texts.messages.remove(k);
-            let left = ed.texts.messages.len();
-            *text_sel = (left > 0).then(|| k.min(left - 1));
-            *text_id = text_sel.map(|k| ed.texts.messages[k].id.clone()).unwrap_or_default();
-        }
-        if let Some(line) = goto {
-            ed.goto_line = Some(line);
-            *view = View::Lua;
-        }
-        let stem = stem.clone();
-        if let Some(e) = fail {
-            self.fail(e);
-        }
+    }
+
+    /// What the bar above the script's text asked for.
+    fn editor_action(&mut self, action: Action) {
+        let Some(stem) = self.doc.as_ref().map(|d| d.stem.clone()) else { return };
         match action {
             Action::Save => {
-                self.save_script(i);
+                self.save_script();
+                if self.scene.unsaved() {
+                    self.save_scene();
+                }
             }
             Action::Remove => self.restoring = Some(stem),
-            Action::Scene(object) => self.show_scene(&stem, object),
+            Action::Scene(object) => {
+                self.open_scene(&stem, object);
+            }
             Action::None => {}
         }
+    }
+
+    /// The Script workspace on one interaction: an object's event block, edited by itself.
+    fn actors_ui(&mut self, ui: &mut egui::Ui) {
+        let Some(d) = self.doc.as_deref_mut() else { return };
+        let Some(ed) = &mut d.editor else { return };
+        let (header, _) = ed.header(ui, None, None);
+        let extract = d.actors.editor(ui, ed);
+        if ed.goto_line.is_some() {
+            d.view = View::Lua;
+        }
+        if let Some(id) = extract {
+            if let Err(e) = d.actors.index.extract(&mut ed.text, id) {
+                self.fail(e);
+                return;
+            }
+            self.save_script();
+        } else {
+            self.editor_action(header);
+        }
+    }
+
+    /// The Dialogs workspace: the script's messages as records (`<name>.texts.json`), a list and the one
+    /// selected.
+    fn dialogs_screen(&mut self, ui: &mut egui::Ui) {
+        let port = self.play.is_none().then(|| self.port_end.as_deref().unwrap_or("the port is not running"));
+        let inspector_visible = self.layout.where_is(Panel::Details)
+            .is_some_and(|dock| self.layout.active(dock) == Some(Panel::Details));
+        let Some(d) = self.doc.as_deref_mut() else {
+            ui.centered_and_justified(|ui| ui.label(RichText::new("This scene has no script, so no dialogues.").color(theme::TEXT_DIM)));
+            return;
+        };
+        let Some(ed) = &mut d.editor else {
+            ui.centered_and_justified(|ui| ui.label(RichText::new("The script's source could not be read; its messages come with it.").color(theme::TEXT_DIM)));
+            return;
+        };
+        let (action, _) = ed.header(ui, self.trace.as_ref(), port);
+        let line = d.dialogues.ui(ui, ed, !inspector_visible);
+        if let Some(line) = line {
+            self.show_line(line);
+        }
+        self.editor_action(action);
     }
 
     fn folders(&mut self, ctx: &egui::Context) {
         let mut open = self.folders_window;
         let mut load = false;
         let mut set = false;
+        let mut browse = false;
         egui::Window::new("Disc and project").open(&mut open).collapsible(false).resizable(false).show(ctx, |ui| {
             egui::Grid::new("folders").num_columns(3).spacing([8.0, 6.0]).show(ui, |ui| {
                 ui.label("Disc files");
                 let e = ui.add(egui::TextEdit::singleline(&mut self.root_input).desired_width(420.0));
                 load |= e.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-                load |= ui.button("Load").clicked();
+                ui.horizontal(|ui| {
+                    load |= ui.button("Load").clicked();
+                    browse = ui.button("Browse…").clicked();
+                });
                 ui.end_row();
                 ui.label("Project");
                 let e = ui.add(egui::TextEdit::singleline(&mut self.project_input).desired_width(420.0));
@@ -2488,6 +2630,9 @@ impl App {
                 Err(e) => self.fail(e),
             }
         }
+        if browse {
+            self.choose_root();
+        }
         if set {
             self.set_project();
         }
@@ -2498,18 +2643,20 @@ impl App {
         egui::Window::new("Keys and mouse").open(&mut open).collapsible(false).show(ctx, |ui| {
             egui::Grid::new("keys").num_columns(2).striped(true).spacing([16.0, 4.0]).show(ui, |ui| {
                 for (k, what) in [
-                    ("F5", "Play: the scene of the document shown, in the PC port"),
+                    ("Ctrl+1 … Ctrl+4", "The main screen: Scene, Script, Dialogs, Models"),
+                    ("Ctrl+Tab", "The next of them"),
+                    ("F5", "Play: the open scene, in the PC port"),
                     ("Shift+F5", "Stop the port"),
-                    ("Ctrl+S", "Save the document (a script is compiled too)"),
-                    ("Ctrl+Shift+S", "Save all"),
-                    ("Ctrl+W", "Close the document"),
-                    ("Ctrl+Tab", "Next document"),
-                    ("Ctrl+F", "Find in the Lua"),
-                    ("Ctrl+click", "In the Lua: go to the label"),
-                    ("Right click", "In the Lua on an object's number: show it on the map; on a tab: move or close it"),
-                    ("Alt+←", "Back, in a listing"),
+                    ("Ctrl+S", "Save the scene: its script (compiled too) and its map"),
+                    ("Ctrl+W", "Close the scene"),
+                    ("Ctrl+Z, Ctrl+Shift+Z", "In the Scene: undo, redo"),
+                    ("F", "In the Scene: frame the selected object"),
                     ("Drag", "In a picture: turn the camera; right drag moves it, the wheel zooms"),
-                    ("Ctrl+drag", "In a scene: move the selected object along the floor"),
+                    ("Ctrl+drag", "In the Scene: move the selected object along the floor"),
+                    ("Ctrl+F", "Find in the script"),
+                    ("Ctrl+click", "In the script: go to the label"),
+                    ("Right click", "In the script on an object's number: show it in the Scene; in the Hierarchy: the object's actions"),
+                    ("Alt+←", "Back, in a compiled listing"),
                 ] {
                     ui.label(RichText::new(k).monospace().strong());
                     ui.label(what);
@@ -2520,7 +2667,8 @@ impl App {
         self.help_window = open;
     }
 
-    /// The dialogs that ask about unsaved changes: before a document closes, before the window closes.
+    /// The dialogs that ask about unsaved changes: before the scene closes or another opens, before the
+    /// window closes; and the one that asks before a script is restored or deleted.
     fn unsaved_dialogs(&mut self, ctx: &egui::Context) {
         if ctx.input(|i| i.viewport().close_requested()) && !self.may_quit && self.any_dirty() {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
@@ -2528,7 +2676,7 @@ impl App {
         }
         if let Some(stem) = self.restoring.clone() {
             let origin = self.entry(&stem).map(|e| e.origin);
-            let unsaved = self.find_script(&stem).is_some_and(|i| self.dirty(&self.tabs[i]));
+            let unsaved = self.has_script(&stem) && self.script_dirty();
             let mut choice = None;
             egui::Modal::new(egui::Id::unique("restoring")).show(ctx, |ui| {
                 ui.set_max_width(460.0);
@@ -2576,16 +2724,20 @@ impl App {
                 None => {}
             }
         }
-        if let Some(i) = self.closing {
-            let Some(t) = self.tabs.get(i) else {
-                self.closing = None;
-                return;
+        if let Some(leave) = &self.leaving {
+            let name = self.current().unwrap_or_default().to_owned();
+            let next = match leave {
+                Leave::Open(t) => format!("Opening {} closes it: one scene is open at a time.", t.stem),
+                Leave::Close => String::new(),
             };
-            let name = self.title(t);
             let mut choice = None;
-            egui::Modal::new(egui::Id::unique("closing")).show(ctx, |ui| {
+            egui::Modal::new(egui::Id::unique("leaving")).show(ctx, |ui| {
+                ui.set_max_width(460.0);
                 ui.label(RichText::new("Unsaved changes").heading());
                 ui.label(format!("{name} has changes that are not saved."));
+                if !next.is_empty() {
+                    ui.label(RichText::new(next).color(theme::TEXT_DIM));
+                }
                 ui.add_space(8.0);
                 ui.horizontal(|ui| {
                     if ui.button("💾 Save").clicked() {
@@ -2594,38 +2746,37 @@ impl App {
                     if ui.button("Discard").clicked() {
                         choice = Some(1);
                     }
-                    if ui.button("Cancel").clicked() {
+                    if ui.button("Cancel").clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
                         choice = Some(2);
                     }
                 });
             });
+            if choice == Some(0) {
+                self.save_all();
+            }
             match choice {
-                Some(0) => {
-                    self.active = i;
-                    self.save_active();
-                    self.closing = None;
-                    self.close_tab(i, true);
+                // what could not be saved stays open; Output says why
+                Some(0) if self.any_dirty() => self.leaving = None,
+                Some(0) | Some(1) => {
+                    let leave = self.leaving.take();
+                    self.close(true);
+                    if let Some(Leave::Open(t)) = leave {
+                        self.go(t);
+                    }
                 }
-                Some(1) => {
-                    self.closing = None;
-                    self.close_tab(i, true);
-                }
-                Some(_) => self.closing = None,
+                Some(_) => self.leaving = None,
                 None => {}
             }
         }
         if self.quitting {
-            let names: Vec<String> = self.tabs.iter().filter(|t| self.dirty(t)).map(|t| self.title(t)).collect();
+            let name = self.current().unwrap_or_default().to_owned();
             let mut choice = None;
             egui::Modal::new(egui::Id::unique("quitting")).show(ctx, |ui| {
                 ui.label(RichText::new("Unsaved changes").heading());
-                ui.label("These documents have changes that are not saved:");
-                for n in &names {
-                    ui.label(format!("  {n}"));
-                }
+                ui.label(format!("{name} has changes that are not saved."));
                 ui.add_space(8.0);
                 ui.horizontal(|ui| {
-                    if ui.button("💾 Save all and quit").clicked() {
+                    if ui.button("💾 Save and quit").clicked() {
                         choice = Some(0);
                     }
                     if ui.button("Quit without saving").clicked() {
@@ -2654,17 +2805,32 @@ impl App {
     fn keys(&mut self, ctx: &egui::Context) {
         use egui::{Key, Modifiers};
         let shift_cmd = Modifiers::COMMAND | Modifiers::SHIFT;
-        if ctx.input_mut(|i| i.consume_key(shift_cmd, Key::S)) {
+        if self.workspace == Workspace::Scene && self.scene.scene.is_some() && !ctx.output(|o| o.ime.is_some())
+            && !egui::Popup::is_any_open(ctx) && !self.folders_window && !self.help_window
+            && self.leaving.is_none() && self.restoring.is_none() && !self.quitting
+        {
+            if ctx.input_mut(|i| i.consume_key(shift_cmd, Key::Z)) {
+                self.scene.step_history(true);
+            } else if ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::Z)) {
+                self.scene.step_history(false);
+            }
+            if ctx.input_mut(|i| i.modifiers.is_none() && i.consume_key(Modifiers::NONE, Key::F)) {
+                self.scene.frame_selected();
+            }
+        }
+        if ctx.input_mut(|i| i.consume_key(shift_cmd, Key::S)) || ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::S)) {
             self.save_all();
         }
-        if ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::S)) {
-            self.save_active();
+        if ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::W)) && self.current().is_some() {
+            self.close(false);
         }
-        if ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::W)) && !self.tabs.is_empty() {
-            self.close_tab(self.active, false);
+        for (key, w) in [Key::Num1, Key::Num2, Key::Num3, Key::Num4].into_iter().zip(Workspace::ALL) {
+            if ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, key)) && self.has(w) {
+                self.workspace = w;
+            }
         }
-        if ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::Tab)) && !self.tabs.is_empty() {
-            self.active = (self.active + 1) % self.tabs.len();
+        if ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::Tab)) {
+            self.next_workspace();
         }
         if ctx.input_mut(|i| i.consume_key(Modifiers::SHIFT, Key::F5)) {
             self.stop_play();
@@ -2674,6 +2840,14 @@ impl App {
         }
         if ctx.input_mut(|i| i.consume_key(Modifiers::ALT, Key::ArrowLeft)) {
             self.listing_back();
+        }
+    }
+
+    /// The next workspace that has something to show.
+    fn next_workspace(&mut self) {
+        let at = Workspace::ALL.iter().position(|w| *w == self.workspace).unwrap_or(0);
+        if let Some(w) = (1..=Workspace::ALL.len()).map(|k| Workspace::ALL[(at + k) % Workspace::ALL.len()]).find(|w| self.has(*w)) {
+            self.workspace = w;
         }
     }
 
@@ -2689,10 +2863,10 @@ impl App {
 }
 
 impl App {
-    /// Put Monaco over the Lua document shown (hidden while a menu, dialog or window of egui would be under
+    /// Put Monaco over the script shown (hidden while a menu, dialog or window of egui would be under
     /// it), keep its script, decorations, errors and line in step, and do what it asked.
     fn sync_monaco(&mut self, ctx: &egui::Context, frame: &eframe::Frame) {
-        let Some((rect, i)) = self.monaco_slot else {
+        let Some(rect) = self.monaco_slot else {
             if let Some(m) = &mut self.monaco {
                 m.place(None, ctx.pixels_per_point());
             }
@@ -2713,9 +2887,10 @@ impl App {
             }
         }
         let covered = egui::Popup::is_any_open(ctx)
-            || self.closing.is_some()
+            || self.leaving.is_some()
             || self.restoring.is_some()
             || self.quitting
+            || self.settings.is_some()
             || self.folders_window
             || self.help_window;
         let demo = if self.monaco_demo { None } else { std::env::var("SOA_MONACO_DEMO").ok() };
@@ -2725,7 +2900,7 @@ impl App {
         }
         let running = self.play.is_some() || demo.as_deref() == Some("trace");
         let trace = self.trace.clone();
-        let Some(Tab { doc: Document::Script(d), .. }) = self.tabs.get_mut(i) else { return };
+        let Some(d) = self.doc.as_deref_mut() else { return };
         let Some(ed) = &mut d.editor else { return };
         let m = self.monaco.as_mut().unwrap();
         m.place((!covered).then_some(rect), ctx.pixels_per_point());
@@ -2766,24 +2941,20 @@ impl App {
             match message {
                 FromPage::Ready => {}
                 FromPage::Text { stem, text } => {
-                    if let Some(i) = self.find_script(&stem)
-                        && let Document::Script(d) = &mut self.tabs[i].doc
-                        && let Some(ed) = &mut d.editor
+                    if self.has_script(&stem)
+                        && let Some(ed) = self.editor_mut()
                     {
                         ed.text = text;
                     }
                 }
                 FromPage::Ask { id, kind, stem, line, col } => {
-                    let doc = self.find_script(&stem);
-                    let text = doc.and_then(|i| match &self.tabs[i].doc {
-                        Document::Script(d) => d.editor.as_ref().map(|e| (e.text.clone(), e.texts.clone())),
-                        _ => None,
-                    });
+                    let text = self.doc.as_ref().filter(|d| d.stem.eq_ignore_ascii_case(&stem))
+                        .and_then(|d| d.editor.as_ref()).map(|e| (e.text.clone(), e.texts.clone()));
                     let mut result = serde_json::Value::Null;
                     if let Some((t, texts)) = text {
                         let word = crate::script_help::word_at(&t, crate::monaco::char_index(&t, line, col));
                         match word.as_deref().and_then(|w| texts.messages.iter().position(|m| m.id == w)) {
-                            Some(k) if kind == "define" => self.show_message(doc.unwrap(), k),
+                            Some(k) if kind == "define" => self.show_message(k),
                             _ => result = answer(&kind, &t, &texts, line, col),
                         }
                     }
@@ -2792,34 +2963,25 @@ impl App {
                     }
                 }
                 FromPage::Key { key, stem } => {
-                    let doc = stem.as_deref().and_then(|s| self.find_script(s));
+                    let open = stem.as_deref().is_some_and(|s| self.has_script(s));
                     match key.as_str() {
-                        "save" => {
-                            if let Some(i) = doc {
-                                self.save_script(i);
-                            }
+                        "save" if open => {
+                            self.save_script();
                         }
                         "save-all" => self.save_all(),
-                        "play" => {
-                            if let Some(i) = doc {
-                                self.active = i;
-                            }
-                            self.play();
-                        }
+                        "play" => self.play(),
                         "stop" => self.stop_play(),
-                        "close" => {
-                            if let Some(i) = doc {
-                                self.close_tab(i, false);
-                            }
-                        }
-                        "next" if !self.tabs.is_empty() => self.active = (self.active + 1) % self.tabs.len(),
+                        "close" if open => self.close(false),
+                        "next" => self.next_workspace(),
                         _ => {}
                     }
                 }
-                FromPage::Scene { stem, object } => self.show_scene(&stem, object),
+                FromPage::Scene { stem, object } => {
+                    self.open_scene(&stem, object);
+                }
                 FromPage::Focus { stem } => {
-                    if let Some(i) = self.find_script(&stem) {
-                        self.active = i;
+                    if self.has_script(&stem) {
+                        self.workspace = Workspace::Script;
                     }
                 }
                 FromPage::Log { text } => {
@@ -2833,6 +2995,45 @@ impl App {
     }
 }
 
+/// The Inspector's Interaction component of an object (or of an actor only the script knows): the way to
+/// its event block in the scene's script, the dialogue it shows and what refers to it; or, when the
+/// script has no block for it, the ways to add one.
+fn interaction_ui(ui: &mut egui::Ui, doc: Option<&mut ScriptDoc>, subject: &Subject, ask: &mut Option<Ask>) {
+    use crate::actor_scripts::Jump;
+    let Some(d) = doc else { return };
+    let Some(ed) = &d.editor else { return };
+    let id = subject.id;
+    let scripted = d.actors.has(&ed.text, id);
+    let from = subject.copy_of.filter(|from| d.actors.has(&ed.text, *from));
+    inspector::component(ui, "interaction", "📜", "Interaction", true, |ui| {
+        if scripted {
+            ui.horizontal(|ui| {
+                if ui.button("📜 Edit script").on_hover_text("its event block in the scene's script, by itself").clicked() {
+                    *ask = Some(Ask::Interaction(id));
+                }
+                ui.label(RichText::new(format!("::M{id:05}::")).monospace().color(theme::TEXT_DIM));
+            });
+            match d.actors.links(ui, ed, id) {
+                Some(Jump::Message(k)) => *ask = Some(Ask::Message(k)),
+                Some(Jump::Line(line)) => *ask = Some(Ask::Line(line)),
+                None => {}
+            }
+        } else {
+            inspector::hint(ui, "The scene's script has no event block for this object: nothing happens when the player talks to it or examines it.");
+            ui.horizontal_wrapped(|ui| {
+                if let Some(from) = from
+                    && ui.button(format!("➕ Copy the interaction of {from}")).on_hover_text("add an event block that is a copy of the original's, and save the script").clicked()
+                {
+                    *ask = Some(Ask::AddBlock { id, from, flag: subject.flag });
+                }
+                if ui.button("➕ New interaction").on_hover_text("add an empty event block for this object to the script").clicked() {
+                    *ask = Some(Ask::NewInteraction(id));
+                }
+            });
+        }
+    });
+}
+
 /// What the editor knows at a position of a script, for the page: completions, a hover, a signature, the
 /// line a label or object block is on, the object a number names.
 fn answer(kind: &str, text: &str, texts: &crate::sct::messages::Texts, line: usize, col: usize) -> serde_json::Value {
@@ -2840,6 +3041,7 @@ fn answer(kind: &str, text: &str, texts: &crate::sct::messages::Texts, line: usi
     use serde_json::json;
     let at = crate::monaco::char_index(text, line, col);
     match kind {
+        "folds" => json!(crate::script_edit::fold_ranges(text).iter().map(|(start,end)| json!({"start": start + 1, "end": end + 1})).collect::<Vec<_>>()),
         "complete" => {
             let (prefix, items) = match help::prefix_at(text, at) {
                 Some((_, p)) if !p.is_empty() => {
@@ -2892,60 +3094,29 @@ fn answer(kind: &str, text: &str, texts: &crate::sct::messages::Texts, line: usi
     }
 }
 
-/// A toolbar button that draws a window split in two (by a vertical line, or a horizontal one).
-fn split_button(ui: &mut egui::Ui, on: bool, vertical: bool, tip: &str) -> bool {
-    let (rect, resp) = ui.allocate_exact_size(egui::vec2(28.0, 26.0), egui::Sense::click());
+/// The size of a button of the top bar's workspaces.
+const WORKSPACE_BUTTON: egui::Vec2 = egui::vec2(92.0, 22.0);
+
+/// A button of the top bar's workspaces: lit when it is the one shown, dim when it has nothing to show.
+fn workspace_button(ui: &mut egui::Ui, text: &str, on: bool, enabled: bool) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(WORKSPACE_BUTTON, egui::Sense::click());
     let fill = if on {
         theme::SELECTION
-    } else if resp.hovered() {
+    } else if enabled && resp.hovered() {
         theme::HOVER
     } else {
-        theme::WIDGET
+        Color32::TRANSPARENT
     };
-    let painter = ui.painter();
-    painter.rect_filled(rect, 3.0, fill);
-    let r = rect.shrink2(egui::vec2(7.0, 7.0));
-    let stroke = egui::Stroke::new(1.3, if on { theme::TEXT_STRONG } else { theme::TEXT });
-    painter.rect_stroke(r, 1.0, stroke, egui::StrokeKind::Inside);
-    let (a, b) = if vertical { (r.center_top(), r.center_bottom()) } else { (r.left_center(), r.right_center()) };
-    painter.line_segment([a, b], stroke);
-    resp.on_hover_text(tip).clicked()
-}
-
-fn is_word_char(c: char) -> bool {
-    c.is_ascii_alphanumeric() || c == '_'
-}
-
-/// `text` with every whole word `from` (not part of a longer name) changed to `to`.
-fn replace_word(text: &str, from: &str, to: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut rest = text;
-    while let Some(at) = rest.find(from) {
-        let before = rest[..at].chars().next_back();
-        let after = rest[at + from.len()..].chars().next();
-        out.push_str(&rest[..at]);
-        if before.is_some_and(is_word_char) || after.is_some_and(is_word_char) {
-            out.push_str(from);
-        } else {
-            out.push_str(to);
-        }
-        rest = &rest[at + from.len()..];
-    }
-    out.push_str(rest);
-    out
-}
-
-/// The lines (1-based) of `text` where `word` stands as a whole word, with the line.
-fn word_lines(text: &str, word: &str) -> Vec<(usize, String)> {
-    text.lines()
-        .enumerate()
-        .filter(|(_, l)| {
-            l.match_indices(word).any(|(at, _)| {
-                !l[..at].chars().next_back().is_some_and(is_word_char) && !l[at + word.len()..].chars().next().is_some_and(is_word_char)
-            })
-        })
-        .map(|(k, l)| (k + 1, l.to_string()))
-        .collect()
+    ui.painter().rect_filled(rect, 4.0, fill);
+    let color = if on {
+        Color32::WHITE
+    } else if enabled {
+        theme::TEXT
+    } else {
+        Color32::from_rgb(90, 90, 90)
+    };
+    ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, text, egui::FontId::proportional(13.0), color);
+    resp
 }
 
 /// A row of a list: the whole width, its text on the left.
@@ -3024,26 +3195,474 @@ fn listing(ui: &mut egui::Ui, d: &mut ScriptDoc) -> (Option<usize>, Option<usize
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        for file in ctx.input_mut(|i| std::mem::take(&mut i.raw.dropped_files)) {
+            if self.settings.is_none() { self.import_png(file.path()); }
+        }
+        if ctx.input(|i| i.pointer.any_pressed() || !i.pointer.primary_down()) {
+            self.scene.finish_drag();
+        }
+        self.monaco_messages();
         self.monaco_slot = None;
         self.watch_port(&ctx);
         self.note_scene_status();
-        let bar = egui::Frame::NONE.fill(theme::BASE).inner_margin(egui::Margin::symmetric(8, 3));
-        egui::Panel::top("menu-bar").frame(bar).show(ui, |ui| self.menu_bar(ui));
-        let tools = egui::Frame::NONE.fill(theme::BASE).inner_margin(egui::Margin { left: 8, right: 8, top: 2, bottom: 6 });
-        egui::Panel::top("toolbar").frame(tools).show(ui, |ui| self.toolbar(ui));
+        if self.manager.is_some() {
+            egui::CentralPanel::default().frame(egui::Frame::NONE.fill(theme::BASE)).show(ui, |ui| self.manager_screen(ui));
+            self.sync_monaco(&ctx, frame);
+            return;
+        }
+        let bar = egui::Frame::NONE.fill(theme::BASE).inner_margin(egui::Margin::symmetric(8, 4));
+        egui::Panel::top("top-bar").frame(bar).show(ui, |ui| self.top_bar(ui));
         let status = egui::Frame::NONE.fill(Color32::from_rgb(0, 90, 158)).inner_margin(egui::Margin::symmetric(8, 2));
         let status = if self.play.is_some() { status.fill(Color32::from_rgb(28, 110, 52)) } else { status };
         egui::Panel::bottom("status-bar").frame(status).show(ui, |ui| self.status_bar(ui));
         self.docks(ui);
-        egui::CentralPanel::default().frame(egui::Frame::NONE.fill(theme::BASE)).show(ui, |ui| self.documents(ui));
+        egui::CentralPanel::default().frame(egui::Frame::NONE.fill(theme::BASE)).show(ui, |ui| self.main_screen(ui));
         self.folders(&ctx);
         self.help(&ctx);
         self.unsaved_dialogs(&ctx);
-        self.keys(&ctx);
+        self.export_window(&ctx);
+        if self.export.is_some() {
+            // the window has the keys
+        } else if let Some(dialog) = self.settings.as_mut() {
+            if let Some(result) = dialog.show(&ctx, &self.project.root) {
+                match result {
+                    crate::settings::Finish::ProjectSaved => self.report(Level::Done, "Project settings saved for the next Play session"),
+                    crate::settings::Finish::EditorSaved(options) => {
+                        self.ui_scale = options.zoom;
+                        ctx.set_zoom_factor(f32::from(options.zoom) / 100.);
+                    }
+                    crate::settings::Finish::Cancel => {}
+                }
+                self.settings = None;
+            }
+        } else {
+            self.keys(&ctx);
+        }
         self.sync_monaco(&ctx, frame);
     }
 
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
         eframe::set_value(storage, STORE, &self.stored());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pow_opens_from_scene_extracts_and_navigates_to_dialogue_and_movement() {
+        let files = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../build/disc-extract/files");
+        if !files.join("field/me002a.sct").is_file() {
+            return;
+        }
+        let project = tempfile::tempdir().unwrap();
+        let mut app = App::new(Ok(files), Some(project.path().into()), Stored::default());
+        app.open_scene("me002a", None);
+        let ctx = egui::Context::default();
+        let mut frame = eframe::Frame::_new_kittest();
+        let mut time = 0.0;
+        let mut draw = |app: &mut App, events| {
+            time += 0.12;
+            let input = egui::RawInput {
+                events,
+                time: Some(time),
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1600., 1000.))),
+                ..Default::default()
+            };
+            ctx.run_ui(input, |ui| eframe::App::ui(app, ui, &mut frame))
+                .shapes
+                .into_iter()
+                .filter_map(|shape| match shape.shape {
+                    egui::Shape::Text(t) => Some((t.galley.text().to_owned(), t.visual_bounding_rect().center())),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        let mut click = |app: &mut App, label: &str, input: &str| {
+            draw(app, vec![]);
+            let screen = draw(app, vec![]);
+            let pos = screen
+                .iter()
+                .find(|(text, _)| text.contains(label))
+                .unwrap_or_else(|| panic!("missing {label}"))
+                .1;
+            for pressed in [true, false] {
+                draw(
+                    app,
+                    vec![
+                        egui::Event::PointerMoved(pos),
+                        egui::Event::PointerButton {
+                            pos,
+                            button: egui::PointerButton::Primary,
+                            pressed,
+                            modifiers: egui::Modifiers::NONE,
+                        },
+                    ],
+                );
+            }
+            if !input.is_empty() {
+                draw(app, vec![egui::Event::Text(input.to_owned())]);
+            }
+        };
+        click(&mut app, "Filter objects by ID or type", "3003");
+        click(&mut app, "Actor 3003", "");
+        click(&mut app, "Extract to actor file", "");
+        let path = app.project.actors_dir("me002a").join("M03003.lua");
+        assert!(std::fs::read_to_string(&path).unwrap().contains("LetsTalk(3003)"));
+        assert!(app.project.sct_path("me002a").is_file());
+        click(&mut app, "M00040000 ·", "");
+        assert!(app.workspace == Workspace::Dialogs);
+        assert_eq!(app.script_mut().unwrap().dialogues.selected, "M00040000");
+        click(&mut app, "Add reply here", "");
+        assert_eq!(app.script_mut().unwrap().dialogues.selected, "M00040015");
+        click(&mut app, "Write the message…", "Arf!");
+        click(&mut app, "Save and compile", "");
+        assert!(std::fs::read_to_string(&path).unwrap().contains("PRINT_MES(M00040015, default2)"));
+        assert!(app.project.texts("me002a").unwrap().get("M00040015").unwrap().text.contains("Arf!"));
+        app.open_named("scripts/field/me002a.actors/M03003.lua", true, None);
+        click(&mut app, "· MV · line", "");
+        assert!(app.workspace == Workspace::Script && app.script_mut().unwrap().view == View::Lua);
+    }
+
+    #[test]
+    fn scene_menu_and_shortcuts_undo_and_redo_the_inspector_action() {
+        let files = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../build/disc-extract/files");
+        if !files.join("field/a101b.mld").is_file() {
+            return;
+        }
+        let project = tempfile::tempdir().unwrap();
+        let mut app = App::new(Ok(files), Some(project.path().to_owned()), Stored::default());
+        app.open_script("me101b");
+        app.open_scene("me101b", Some(4113));
+        let ctx = egui::Context::default();
+        theme::apply(&ctx);
+        let mut frame = eframe::Frame::_new_kittest();
+        let mut time = 0.0;
+        let mut draw = |app: &mut App, events: Vec<egui::Event>, modifiers: egui::Modifiers| {
+            time += 0.12;
+            let input = egui::RawInput {
+                time: Some(time),
+                events: std::iter::once(egui::Event::ModifiersChanged(modifiers)).chain(events).collect(),
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1600., 1000.))),
+                ..Default::default()
+            };
+            ctx.run_ui(input, |ui| eframe::App::ui(app, ui, &mut frame))
+                .shapes
+                .into_iter()
+                .filter_map(|shape| match shape.shape {
+                    egui::Shape::Text(t) => Some((t.galley.text().to_owned(), t.visual_bounding_rect().center())),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        let none = egui::Modifiers::NONE;
+        let mut click = |app: &mut App, label: &str| {
+            let screen = draw(app, vec![], none);
+            let pos = screen.iter().find(|(text, _)| text.contains(label)).expect(label).1;
+            for pressed in [true, false] {
+                draw(
+                    app,
+                    vec![
+                        egui::Event::PointerMoved(pos),
+                        egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: none },
+                    ],
+                    none,
+                );
+            }
+        };
+        click(&mut app, "Duplicate");
+        assert_eq!(app.scene.edits().copies.len(), 1);
+        click(&mut app, "Edit");
+        click(&mut app, "Undo Duplicate object 4113");
+        assert!(app.scene.edits().copies.is_empty());
+        let mut shortcut = |app: &mut App, modifiers| {
+            for pressed in [true, false] {
+                draw(app, vec![egui::Event::Key { key: egui::Key::Z, physical_key: None, pressed, repeat: false, modifiers }], modifiers);
+            }
+        };
+        shortcut(&mut app, egui::Modifiers::COMMAND | egui::Modifiers::SHIFT);
+        assert_eq!(app.scene.edits().copies.len(), 1);
+        shortcut(&mut app, egui::Modifiers::COMMAND);
+        assert!(app.scene.edits().copies.is_empty());
+    }
+
+    #[test]
+    fn settings_menus_save_and_cancel_in_their_own_scope() {
+        let project = tempfile::tempdir().unwrap();
+        let mut app = App::new(Err("No disc loaded".into()), Some(project.path().into()), Stored::default());
+        let ctx = egui::Context::default();
+        let mut frame = eframe::Frame::_new_kittest();
+        let mut time = 0.0;
+        let mut draw = |app: &mut App, events| {
+            time += 0.12;
+            let input = egui::RawInput {
+                events,
+                time: Some(time),
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280., 800.))),
+                ..Default::default()
+            };
+            ctx.run_ui(input, |ui| eframe::App::ui(app, ui, &mut frame)).shapes.into_iter()
+                .filter_map(|shape| match shape.shape {
+                    egui::Shape::Text(t) => Some((t.galley.text().to_owned(), t.visual_bounding_rect().center())),
+                    _ => None,
+                }).collect::<Vec<_>>()
+        };
+        fn click(app: &mut App, label: &str, draw: &mut impl FnMut(&mut App, Vec<egui::Event>) -> Vec<(String, egui::Pos2)>) {
+            draw(app, vec![]);
+            let screen = draw(app, vec![]);
+            // The dialog is painted above the toolbar, which also has a Save button.
+            let pos = screen.iter().rev().find(|(text, _)| text == label).expect(label).1;
+            for pressed in [true, false] {
+                draw(app, vec![egui::Event::PointerMoved(pos), egui::Event::PointerButton {
+                    pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE,
+                }]);
+            }
+        }
+        for label in ["Project", "Project Settings…", "1280 × 960", "1920 × 1080", "Input Map",
+                      "South (A / Cross)", "Left shoulder", "Swap main stick and C-stick", "Keyboard", "Q", "Space", "W"] {
+            click(&mut app, label, &mut draw);
+        }
+        // Capture P for the right trigger, then clear the left trigger via the picker.
+        for pressed in [true, false] {
+            draw(&mut app, vec![egui::Event::Key {
+                key: egui::Key::P, physical_key: Some(egui::Key::P), pressed, repeat: false, modifiers: egui::Modifiers::NONE,
+            }]);
+        }
+        for label in ["Space", "Unassigned", "Save"] {
+            click(&mut app, label, &mut draw);
+        }
+        let path = project.path().join("project-settings.json");
+        let saved = std::fs::read(&path).unwrap();
+        let data: serde_json::Value = serde_json::from_slice(&saved).unwrap();
+        assert_eq!(data["width"], 1920);
+        assert_eq!(data["height"], 1080);
+        assert_eq!(data["bindings"]["A"], "lb");
+        assert_eq!(data["swap_sticks"], true);
+        assert_eq!(data["keyboard"]["L"], "Unassigned");
+        assert_eq!(data["keyboard"]["R"], "P");
+        for label in ["Project", "Project Settings…", "Input Map", "Keyboard", "Restore defaults", "Cancel",
+                      "Editor", "Editor Settings…", "Save"] {
+            click(&mut app, label, &mut draw);
+        }
+        assert!(app.settings.is_none());
+        assert_eq!(std::fs::read(&path).unwrap(), saved);
+        for label in ["Project", "Project Settings…", "Input Map", "Keyboard", "Restore defaults", "Save"] {
+            click(&mut app, label, &mut draw);
+        }
+        let reset: serde_json::Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+        assert!(reset.get("keyboard").is_none());
+        assert_eq!(reset["bindings"], data["bindings"]);
+        assert_eq!(reset["swap_sticks"], true);
+        assert_eq!(reset["width"], 1920);
+    }
+
+    #[test]
+    fn one_scene_is_open_at_a_time_and_unsaved_changes_ask_before_another_opens() {
+        let files = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../build/disc-extract/files");
+        if !files.join("field/a101c.mld").is_file() { return; }
+        let project = tempfile::tempdir().unwrap();
+        let mut app = App::new(Ok(files), Some(project.path().into()), Stored::default());
+        app.open_resource(crate::file_browser::Source::Disc, Path::new("field/a101b.mld"));
+        assert_eq!(app.current(), Some("me101b"));
+        assert!(app.workspace == Workspace::Scene && app.has_script("me101b"));
+        app.open_resource(crate::file_browser::Source::Disc, Path::new("field/a101c.mld"));
+        assert_eq!(app.current(), Some("me101c"));
+        assert_eq!(app.scene.scene.as_deref(), Some("me101c"));
+        assert!(!app.has_script("me101b"));
+        app.editor_mut().unwrap().text.push_str("-- pending edit");
+        // another scene waits for the answer; the edit is kept meanwhile
+        assert!(!app.open_scene("me101b", Some(4113)));
+        assert!(matches!(&app.leaving, Some(Leave::Open(t)) if t.stem == "me101b"));
+        assert!(app.is_open("me101c") && app.script_dirty());
+        // Discard
+        let Some(Leave::Open(target)) = app.leaving.take() else { unreachable!() };
+        app.close(true);
+        assert!(app.go(target));
+        assert_eq!(app.current(), Some("me101b"));
+        assert_eq!(app.scene.selected.map(|i| app.scene.objects[i].id), Some(4113));
+        // its script is a workspace of the same scene, not another document
+        assert!(app.open_script("me101b"));
+        assert!(app.workspace == Workspace::Script && app.scene.scene.as_deref() == Some("me101b"));
+        assert_eq!(app.stored().scene.as_deref(), Some("me101b"));
+    }
+
+    #[test]
+    fn the_inspector_keeps_the_selected_object_in_every_workspace() {
+        let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let Some(files) = ["build/disc-extract/files", "extracted/GEAE8P/files"]
+            .iter().map(|dir| repo.join(dir)).find(|dir| dir.join("field/a101b.mld").is_file())
+        else { return };
+        let mut app = App::new(Ok(files), Some(std::env::temp_dir().join("soa-test-empty-workspace")), Stored::default());
+        app.open_resource(crate::file_browser::Source::Disc, Path::new("field/a101b.mld"));
+        app.open_scene("me101b", Some(4113));
+        app.open_script("me101b");
+
+        let ctx = egui::Context::default();
+        theme::apply(&ctx);
+        let mut frame = eframe::Frame::_new_kittest();
+        let mut labels = Vec::new();
+        for _ in 0..3 {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1500.0, 860.0))),
+                ..Default::default()
+            };
+            let output = ctx.run_ui(input, |ui| eframe::App::ui(&mut app, ui, &mut frame));
+            labels = output.shapes.into_iter().filter_map(|shape| match shape.shape {
+                egui::Shape::Text(text) => Some(text.galley.text().to_owned()),
+                _ => None,
+            }).collect();
+        }
+        assert!(app.workspace == Workspace::Script);
+        assert!(labels.iter().filter(|text| *text == "4113").count() >= 2, "the object is in the Hierarchy and in the Inspector");
+        for label in ["Hierarchy", "Library", "Inspector", "🗺 Scene", "📜 Script", "💬 Dialogs", "treasure", "Transform", "Treasure", "Interaction", "Details"] {
+            assert!(labels.iter().any(|text| text.contains(label)), "missing {label}");
+        }
+        // what few need is folded away
+        assert!(!labels.iter().any(|text| text == "Record" || text == "Values"));
+    }
+
+    #[test]
+    fn the_icon_is_a_square_picture_with_transparent_corners() {
+        let icon = icon().expect("assets/icon.png decodes as RGBA");
+        assert_eq!((icon.width, icon.height), (256, 256));
+        assert_eq!(icon.rgba[3], 0, "the corner is outside the rounded shape");
+        assert_eq!(icon.rgba[(128 * 256 + 128) * 4 + 3], 255);
+    }
+
+    #[test]
+    fn the_project_manager_makes_a_project_and_opens_another() {
+        let dir = tempfile::tempdir().unwrap();
+        let first = tidy(&dir.path().join("first"));
+        std::fs::create_dir_all(first.join("scripts").join("field")).unwrap();
+        let mut app = App::new(Err("No disc loaded".into()), Some(first.clone()), Stored::default());
+        app.show_manager(false);
+        let manager = app.manager.as_mut().unwrap();
+        manager.base = tidy(&dir.path().join("mods"));
+        manager.refresh(&first);
+        let ctx = egui::Context::default();
+        let mut frame = eframe::Frame::_new_kittest();
+        let mut time = 0.0;
+        let mut draw = |app: &mut App, events| {
+            time += 0.12;
+            let input = egui::RawInput {
+                events,
+                time: Some(time),
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280., 800.))),
+                ..Default::default()
+            };
+            ctx.run_ui(input, |ui| eframe::App::ui(app, ui, &mut frame)).shapes.into_iter()
+                .filter_map(|shape| match shape.shape {
+                    egui::Shape::Text(t) => Some((t.galley.text().to_owned(), t.visual_bounding_rect().center())),
+                    _ => None,
+                }).collect::<Vec<_>>()
+        };
+        fn click(app: &mut App, label: &str, draw: &mut impl FnMut(&mut App, Vec<egui::Event>) -> Vec<(String, egui::Pos2)>) {
+            draw(app, vec![]);
+            let screen = draw(app, vec![]);
+            let pos = screen.iter().find(|(text, _)| text == label).unwrap_or_else(|| panic!("missing {label}")).1;
+            for pressed in [true, false] {
+                draw(app, vec![egui::Event::PointerMoved(pos), egui::Event::PointerButton {
+                    pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE,
+                }]);
+            }
+        }
+        // the editor starts on the projects: no menus, the project last open, what is missing
+        let screen = draw(&mut app, vec![]);
+        let has = |screen: &[(String, egui::Pos2)], text: &str| screen.iter().any(|(t, _)| t.contains(text));
+        assert!(has(&screen, "Projects") && has(&screen, "first") && has(&screen, "Game files") && !has(&screen, "Build"));
+        assert!(!has(&screen, "Back to the editor"));
+        click(&mut app, "➕ New project…", &mut draw);
+        draw(&mut app, vec![]);
+        draw(&mut app, vec![egui::Event::Text("second".into())]);
+        click(&mut app, "Create", &mut draw);
+        let second = tidy(&dir.path().join("mods").join("second"));
+        assert!(app.manager.is_none());
+        assert_eq!(app.project.root, second);
+        assert!(second.join("scripts").join("field").is_dir());
+        assert!(has(&draw(&mut app, vec![]), "Build"), "the editor is back");
+        // from the editor: the Project menu, another project, Open
+        click(&mut app, "Project", &mut draw);
+        click(&mut app, "Project Manager…", &mut draw);
+        assert!(has(&draw(&mut app, vec![]), "Back to the editor"));
+        let manager = app.manager.as_mut().unwrap();
+        manager.base = tidy(&dir.path().join("mods"));
+        manager.refresh(&second);
+        click(&mut app, "first", &mut draw);
+        click(&mut app, "Open", &mut draw);
+        assert!(app.manager.is_none());
+        assert_eq!(app.project.root, first);
+        assert_eq!(app.stored().recent, [first.display().to_string(), second.display().to_string()]);
+    }
+
+    #[test]
+    fn the_export_window_chooses_the_scenes_and_keeps_the_choices() {
+        let files = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../build/disc-extract/files");
+        if !files.join("field/me002a.sct").is_file() {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let project = tidy(&dir.path().join("mine"));
+        std::fs::create_dir_all(project.join("scripts").join("field")).unwrap();
+        let mut app = App::new(Ok(files), Some(project.clone()), Stored::default());
+        let ctx = egui::Context::default();
+        let mut frame = eframe::Frame::_new_kittest();
+        let mut time = 0.0;
+        let mut draw = |app: &mut App, events| {
+            time += 0.12;
+            let input = egui::RawInput {
+                events,
+                time: Some(time),
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280., 800.))),
+                ..Default::default()
+            };
+            ctx.run_ui(input, |ui| eframe::App::ui(app, ui, &mut frame)).shapes.into_iter()
+                .filter_map(|shape| match shape.shape {
+                    egui::Shape::Text(t) => Some((t.galley.text().to_owned(), t.visual_bounding_rect().center())),
+                    _ => None,
+                }).collect::<Vec<_>>()
+        };
+        // the last text of that wording: the window is drawn over the editor, which may show the same
+        fn click(app: &mut App, label: &str, draw: &mut impl FnMut(&mut App, Vec<egui::Event>) -> Vec<(String, egui::Pos2)>) {
+            draw(app, vec![]);
+            let screen = draw(app, vec![]);
+            let pos = screen.iter().rev().find(|(text, _)| text == label).unwrap_or_else(|| panic!("missing {label}")).1;
+            for pressed in [true, false] {
+                draw(app, vec![egui::Event::PointerMoved(pos), egui::Event::PointerButton {
+                    pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE,
+                }]);
+            }
+        }
+        let has = |screen: &[(String, egui::Pos2)], text: &str| screen.iter().any(|(t, _)| t.contains(text));
+        click(&mut app, "Project", &mut draw);
+        click(&mut app, "📦 Export…", &mut draw);
+        let screen = draw(&mut app, vec![]);
+        for text in ["Web (WebGL2)", "Scenes in the export", "Main menu (the title)", "New Game starts in", "Folder name", "Choose at least one scene."] {
+            assert!(has(&screen, text), "missing {text}");
+        }
+        assert!(app.export.as_ref().unwrap().settings.out().ends_with("build/web-export/mine"));
+        // a scene of the disc, found with the filter: it becomes New Game's
+        click(&mut app, "Filter scenes", &mut draw);
+        draw(&mut app, vec![]);
+        draw(&mut app, vec![egui::Event::Text("me002a".into())]);
+        click(&mut app, "me002a", &mut draw);
+        let settings = &app.export.as_ref().unwrap().settings;
+        assert_eq!((settings.scenes.as_slice(), settings.start.as_str(), settings.new_game.as_str()), (&["me002a".to_owned()][..], "title", "me002a"));
+        let screen = draw(&mut app, vec![]);
+        assert!(has(&screen, "1 of ") && !has(&screen, "Choose at least one scene."));
+        // a folder that holds something else is not a destination
+        let export = app.export.as_mut().unwrap();
+        export.settings.folder = dir.path().display().to_string();
+        export.settings.name = "mine".into();
+        let screen = draw(&mut app, vec![]);
+        assert!(has(&screen, "not an export: it is not replaced") && has(&screen, "Choose another name."));
+        app.export.as_mut().unwrap().settings.name = "game".into();
+        assert!(has(&draw(&mut app, vec![]), "a new folder"));
+        // closed and opened again: the choices are the project's
+        let chosen = app.export.as_ref().unwrap().settings.clone();
+        click(&mut app, "Close", &mut draw);
+        assert!(app.export.is_none() && project.join("export.json").is_file());
+        app.show_export();
+        assert_eq!(app.export.as_ref().unwrap().settings, chosen);
     }
 }

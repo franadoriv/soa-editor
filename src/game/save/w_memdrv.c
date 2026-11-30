@@ -3,6 +3,7 @@
 #include "game/file.h"
 #include "game/system/mem_string.h"
 #include "game/system/game_state.h"
+#include "game/script/scpt_names.h"
 
 /* [V] Byte offsets below are the reference's actual load/store widths.
  * Detached save/game state remains owned by the existing assembly units. */
@@ -758,7 +759,7 @@ void memdrvApplyLoadedSaveData(u8 *data)
     memCopy(lbl_80310A1C, data + 0x30C8, 0x120);
     scptClearTransientVariables(); partyRecalcDerivedStats(); shipRecalcStats();
     lbl_803475D4 = 1;
-    scptSetSystemVar15(0x4E20);
+    scptSetSystemVar15(SCPT_ARRIVAL_FROM_SAVE);
 }
 
 u8 *memdrvBuildSaveData(void)

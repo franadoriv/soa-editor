@@ -6,6 +6,7 @@
 pub mod lua;
 pub mod lua_compile;
 pub mod messages;
+pub mod names;
 pub mod ops;
 pub mod text;
 pub mod view;

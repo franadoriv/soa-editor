@@ -2,6 +2,22 @@
 
 use std::path::{Path, PathBuf};
 
+/// A path without `.` and `..` (the defaults are made from the crate's folder), for showing.
+pub fn tidy(p: &Path) -> PathBuf {
+    use std::path::Component;
+    let mut out = PathBuf::new();
+    for c in p.components() {
+        match c {
+            Component::CurDir => {}
+            Component::ParentDir if matches!(out.components().next_back(), Some(Component::Normal(_))) => {
+                out.pop();
+            }
+            c => out.push(c),
+        }
+    }
+    out
+}
+
 /// Accepts an extraction root (`extracted/GEAE8P`), its `files/` folder, or a folder that holds
 /// extractions (`extracted/`). Returns the `files/` folder.
 pub fn files_dir(p: &Path) -> Option<PathBuf> {
@@ -23,17 +39,21 @@ pub fn files_dir(p: &Path) -> Option<PathBuf> {
         .find(|f| f.join("field").is_dir())
 }
 
-/// Default search: `extracted/` two levels above this crate (the repository's), then `extracted/`
-/// beside the working directory or the executable, or any of their parents.
+/// Where an extracted disc is looked for inside a folder: `build/disc-extract`, where the repository's
+/// README extracts it (`dtk disc extract … build/disc-extract`), then `extracted`.
+const PLACES: [&str; 2] = ["build/disc-extract", "extracted"];
+
+/// Default search: those places two levels above this crate (the repository's), then beside the working
+/// directory or the executable, or any of their parents.
 pub fn default_candidates() -> Vec<PathBuf> {
-    let mut v = vec![Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..").join("extracted")];
+    let mut roots = vec![Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..")];
     if let Ok(cwd) = std::env::current_dir() {
-        v.extend(cwd.ancestors().map(|a| a.join("extracted")));
+        roots.extend(cwd.ancestors().map(Path::to_path_buf));
     }
     if let Ok(exe) = std::env::current_exe() {
-        v.extend(exe.ancestors().skip(1).map(|a| a.join("extracted")));
+        roots.extend(exe.ancestors().skip(1).map(Path::to_path_buf));
     }
-    v
+    roots.iter().flat_map(|r| PLACES.iter().map(move |p| r.join(p))).collect()
 }
 
 pub fn locate(explicit: Option<&Path>) -> Result<PathBuf, String> {
@@ -46,7 +66,7 @@ pub fn locate(explicit: Option<&Path>) -> Result<PathBuf, String> {
         .find_map(|c| files_dir(c))
         .ok_or_else(|| match explicit {
             Some(p) => format!("no extracted disc (files/field) under {}", p.display()),
-            None => "no extracted disc found; pass --root <extracted folder>".to_string(),
+            None => "no extracted disc found (looked for field/ under build/disc-extract and extracted); pass --root <extracted folder>".to_string(),
         })
 }
 

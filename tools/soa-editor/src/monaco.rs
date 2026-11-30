@@ -1,4 +1,4 @@
-//! The Lua tab's text editor on Windows: Monaco, the editor of Visual Studio Code, in a WebView2 view (wry)
+//! The Script workspace's text editor on Windows: Monaco, the editor of Visual Studio Code, in a WebView2 view (wry)
 //! that is a child of the editor's window, placed over the document's area and hidden while an egui menu,
 //! dialog or window would be under it. The page (`web/editor.html`, `web/editor.js`) is built into the
 //! program; Monaco's files are read from build/monaco/<version>/ (`fetch_monaco.py`). The page and the
@@ -20,7 +20,7 @@ pub fn assets() -> PathBuf {
     crate::play::repository().join("build").join("monaco").join(VERSION).join("min")
 }
 
-/// Can the Lua tab use Monaco: on Windows, with its files fetched, unless SOA_EDITOR_TEXT asks for the
+/// Can the Script workspace use Monaco: on Windows, with its files fetched, unless SOA_EDITOR_TEXT asks for the
 /// editor's own text editor.
 pub fn available() -> bool {
     cfg!(windows) && std::env::var_os("SOA_EDITOR_TEXT").is_none() && assets().join("vs").join("loader.js").is_file()

@@ -5,6 +5,7 @@
 //! variables, `if … then … else … end`, `goto` and `::labels::`. Anything else is an error with its line.
 
 use super::lua::{lua_to_text, op_names, Arg, BinOp, Doc, Expr, Stmt, SENTINELS};
+use super::names::{self, What};
 use super::ops::OPS;
 use super::grammar;
 use std::collections::HashMap;
@@ -364,7 +365,7 @@ impl Parser {
                 "byte" | "flag" | "f" | "sys" => Ok(Expr::Var(self.variable(&n)?)),
                 _ => match SENTINELS.iter().find(|s| s.1 == n) {
                     Some(s) => Ok(Expr::Sentinel(s.0)),
-                    None => Err(format!("line {line}: unknown name `{n}` in an expression")),
+                    None => constant(&n).map_err(|e| format!("line {line}: {e}")),
                 },
             },
             t => Err(format!("line {line}: expected an expression, found {}", describe(&t))),
@@ -374,7 +375,17 @@ impl Parser {
     /// `byte[i]`, `flag[i]`, `f[i]`, `sys[i]` after the name: the variable word.
     fn variable(&mut self, kind: &str) -> Result<u32, String> {
         self.sym("[")?;
-        let i = self.integer()?;
+        let i = match self.peek().clone() {
+            Tok::Name(n) => {
+                self.next();
+                match (kind, names::by_lua(&n).map(|m| m.what)) {
+                    ("flag", Some(What::Flag(i))) | ("sys", Some(What::Sys(i))) => i as i64,
+                    (_, Some(_)) => return self.err(format!("`{n}` is not a name of {kind}[…]")),
+                    (_, None) => return self.err(format!("unknown name `{n}` (names: include/game/script/scpt_names.h)")),
+                }
+            }
+            _ => self.integer()?,
+        };
         self.sym("]")?;
         if !(0..0x100_0000).contains(&i) {
             return self.err("a variable index is 0 to 0xFFFFFF");
@@ -468,7 +479,10 @@ impl Parser {
                     let Some(a) = it.next() else { return bad("too few arguments") };
                     match (t, a) {
                         ("E" | "E0", RawArg::Expr(e)) => args.push(Arg::Expr(e)),
-                        ("E" | "E0", RawArg::Ident(n)) => return bad(&format!("unknown name `{n}`")),
+                        ("E" | "E0", RawArg::Ident(n)) => match constant(&n) {
+                            Ok(e) => args.push(Arg::Expr(e)),
+                            Err(e) => return bad(&e),
+                        },
                         ("R", RawArg::Ident(n)) => args.push(Arg::Label(n)),
                         ("R", RawArg::Expr(Expr::Sentinel(w))) => {
                             args.push(Arg::Label(SENTINELS.iter().find(|s| s.0 == w).map_or("default", |s| s.1).into()))
@@ -541,7 +555,16 @@ impl Parser {
                         u32::MAX
                     } else {
                         self.sym("[")?;
-                        let k = self.integer()?;
+                        let k = match self.peek().clone() {
+                            Tok::Name(n) => {
+                                self.next();
+                                match names::by_lua(&n).map(|m| m.what) {
+                                    Some(What::Value { value, .. }) => value as i64,
+                                    _ => return self.err(format!("`{n}` is not a name of a value")),
+                                }
+                            }
+                            _ => self.integer()?,
+                        };
                         self.sym("]")?;
                         u32::try_from(k).map_err(|_| format!("line {line}: a case value is 0 to 0xFFFFFFFF"))?
                     };
@@ -710,6 +733,15 @@ impl Parser {
             return self.err("missing `end`");
         }
         Ok(list)
+    }
+}
+
+/// A name of include/game/script/scpt_names.h as a number: a flag's index or a value.
+fn constant(n: &str) -> Result<Expr, String> {
+    match names::by_lua(n).map(|m| m.what) {
+        Some(What::Flag(v) | What::Value { value: v, .. }) => Ok(Expr::Num((v as f32).to_bits())),
+        Some(What::Sys(_)) => Err(format!("`{n}` names a system variable: write sys[{n}]")),
+        None => Err(format!("unknown name `{n}`")),
     }
 }
 

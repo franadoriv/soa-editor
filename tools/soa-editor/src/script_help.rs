@@ -1,8 +1,9 @@
-//! Help for the Lua tab: completions, a command's signature and description, and what the cursor is on.
+//! Help for the script's text: completions, a command's signature and description, and what the cursor is on.
 //! Commands come from the command table (`sct::ops`), with the names the Lua text uses (`lua::op_names`).
 
 use crate::dol::Dol;
 use crate::sct::lua::op_names;
+use crate::sct::names;
 use crate::sct::ops::OPS;
 use std::collections::HashMap;
 use std::path::Path;
@@ -147,7 +148,7 @@ pub fn describe_at(text: &str, at: usize) -> Option<Vec<String>> {
 /// Ids of the objects that have an event block (`::M0nnnn::`) in the text.
 pub fn object_blocks(text: &str) -> Vec<u32> {
     text.lines()
-        .filter_map(|l| l.trim().strip_prefix("::M")?.strip_suffix("::")?.parse().ok())
+        .filter_map(|l| crate::actor_scripts::actor_id(l.trim().strip_prefix("::")?.strip_suffix("::")?))
         .collect()
 }
 
@@ -186,7 +187,9 @@ pub fn copy_object_block(text: &str, from: u32, id: u32, flag: Option<(usize, us
     if object_blocks(text).contains(&id) {
         return Err(format!("the script has a block for object {id} already"));
     }
-    let (_, body) = object_block(text, from).ok_or_else(|| format!("the script has no block for object {from}"))?;
+    let index = crate::actor_scripts::Index::new(text);
+    let actor = index.actors.get(&from).ok_or_else(|| format!("the script has no block for object {from}"))?;
+    let body: Vec<_> = text[actor.body.clone()].lines().collect();
     let internal: Vec<String> = body
         .iter()
         .filter_map(|l| l.trim().strip_prefix("::_")?.strip_suffix("::").map(|n| format!("_{n}")))
@@ -350,6 +353,9 @@ pub fn describe_word(word: &str, text: &str) -> Option<Vec<String>> {
     if let Some((_, what, _)) = WORDS.iter().find(|(w, _, _)| *w == word) {
         return Some(vec![what.to_string()]);
     }
+    if let Some(n) = names::by_lua(word) {
+        return Some(vec![name_detail(n), "named in include/game/script/scpt_names.h".to_string()]);
+    }
     let line = label_line(text, word)?;
     let Some(d) = message(text, word) else {
         return Some(vec![format!("label {word}, line {line} (Ctrl+click to go there)")]);
@@ -367,6 +373,19 @@ pub fn describe_word(word: &str, text: &str) -> Option<Vec<String>> {
         format!("{open}{}{close}", l.trim_end())
     }));
     Some(lines)
+}
+
+/// One line for a name of include/game/script/scpt_names.h: what number it stands for and its note.
+fn name_detail(n: &names::Name) -> String {
+    let what = match n.what {
+        names::What::Flag(i) => format!("flag 0x{i:x}"),
+        names::What::Sys(i) => format!("system variable {i}"),
+        names::What::Value { sys, value } => match names::sys(sys) {
+            Some(s) => format!("{value}, a value of sys[{s}]"),
+            None => format!("{value}, a value of sys[{sys}]"),
+        },
+    };
+    if n.note.is_empty() { what } else { format!("{what}: {}", n.note) }
 }
 
 /// A message of the script's texts file, for a tooltip: who says it and its lines.
@@ -447,6 +466,9 @@ pub fn items(text: &str) -> Vec<Item> {
             .iter()
             .map(|(w, what, kind)| Item { label: w.to_string(), insert: w.to_string(), back: 0, detail: what.to_string(), kind: *kind })
             .collect();
+        for n in names::all() {
+            v.push(Item { label: n.lua.clone(), insert: n.lua.clone(), back: 0, detail: name_detail(n), kind: Kind::Variable });
+        }
         for (op, name) in op_names().iter().enumerate() {
             if !usable(op) || v.iter().any(|i| &i.label == name) {
                 continue;

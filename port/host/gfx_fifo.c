@@ -59,6 +59,11 @@ static int next_frame_wanted(void)
     return dump_directory && (long)port_frame + 4 >= dump_from && display_copies % (uint32_t)dump_every == 0;
 }
 
+static int dump_this_frame(void)
+{
+    return dump_directory && (long)port_frame >= dump_from && display_copies % (uint32_t)dump_every == 0;
+}
+
 static void show_frame(int left, int top, int width, int height)
 {
     char path[600];
@@ -66,6 +71,7 @@ static void show_frame(int left, int top, int width, int height)
 
     read_dump_settings();
     if (gfx.skip_drawing) return;
+    if (gfx.gl && !dump_this_frame() && !(video_path && (long)port_frame + 1 >= video_from)) return;
     memset(screen, 0, sizeof screen);
     for (y = 0; y < height && y < SCREEN_HEIGHT && top + y < EFB_HEIGHT; y++) {
         for (x = 0; x < width && x < SCREEN_WIDTH && left + x < EFB_WIDTH; x++) {
@@ -76,7 +82,7 @@ static void show_frame(int left, int top, int width, int height)
             out[2] = (uint8_t)(pixel >> 16);
         }
     }
-    if (!dump_directory || (long)port_frame < dump_from || display_copies % (uint32_t)dump_every != 0) return;
+    if (!dump_this_frame()) return;
     snprintf(path, sizeof path, "%s/frame-%06u.png", dump_directory, port_frame);
     if (!port_write_png(path, screen, SCREEN_WIDTH, height < SCREEN_HEIGHT ? height : SCREEN_HEIGHT)) {
         port_log("cannot write %s", path);
@@ -257,8 +263,10 @@ static void frame_buffer_copy(uint32_t control)
 
     read_dump_settings();
     if (control & 1 << 14) { /* to the display buffer: a frame is finished */
-        if (gfx.gl) {
-            if (dump_directory || video_path) gfx_gl_read(left, top, width, height, 0);
+        if (gfx.gl && !gfx.skip_drawing) {
+            if (dump_this_frame() || (video_path && (long)port_frame + 1 >= video_from)) {
+                gfx_gl_read(left, top, width, height, 0);
+            }
             gfx_gl_present(left, top, width, height);
         }
         show_frame(left, top, width, height);

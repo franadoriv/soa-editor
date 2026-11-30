@@ -33,7 +33,7 @@ typedef struct battleEncounterRequestView {
 typedef struct battleEncounterFlagView {
     u8 unk0[0x80];
     u32 flags80;
-    u32 flags84;
+    u32 flags84; /* flags 0x420-0x43F: word SCPT_FLAG_WORD(n) == 33 of the flag words */
     u32 flags88;
 } battleEncounterFlagView;
 

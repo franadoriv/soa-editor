@@ -7,7 +7,11 @@
 #include "port_host.h"
 
 /* SDK globals in the DOL image. */
+#ifdef __wasi__
+#include "dol-addresses.h"
+#else
 extern uint8_t __OSArenaLo[4], __OSArenaHi[4];
+#endif
 
 /* Time. The console counts bus clock / 4 ticks since 2000-01-01. The port's clock is virtual: it
  * advances by one video frame per retrace and by a little on every query, so a run repeats exactly

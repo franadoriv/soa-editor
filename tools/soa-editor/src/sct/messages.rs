@@ -38,6 +38,9 @@ pub struct Message {
 #[derive(Serialize, Deserialize, Default, Clone, Debug, PartialEq)]
 pub struct Texts {
     pub messages: Vec<Message>,
+    /// Optional author-facing titles keyed by the label prefix, local to this scene.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub group_names: std::collections::BTreeMap<String, String>,
 }
 
 impl Texts {
@@ -144,6 +147,16 @@ pub fn split(doc: &Doc) -> (Doc, Texts) {
 /// other such blocks and blank lines), as `split` does. The lines of a block are its label's, its text's,
 /// and none between.
 pub fn split_text(lua_text: &str) -> (String, Texts) {
+    split_text_impl(lua_text, None)
+}
+
+/// Import author-selected inline blocks. A local label keeps a block in place when it has no named anchor.
+pub fn import_inline(lua_text: &str, labels: &std::collections::BTreeSet<usize>) -> (String, Texts) {
+    split_text_impl(lua_text, Some(labels))
+}
+
+fn split_text_impl(lua_text: &str, editable: Option<&std::collections::BTreeSet<usize>>) -> (String, Texts) {
+    use std::borrow::Cow;
     let lines: Vec<&str> = lua_text.lines().collect();
     // the blocks: (first line, last line, message)
     let mut blocks: Vec<(usize, usize, Message)> = Vec::new();
@@ -151,6 +164,7 @@ pub fn split_text(lua_text: &str) -> (String, Texts) {
     while n < lines.len() {
         let label = lines[n].trim().strip_prefix("::").and_then(|l| l.strip_suffix("::"));
         if let Some(id) = label.filter(|id| !id.starts_with('_'))
+            && editable.is_none_or(|labels| labels.contains(&(n + 1)))
             && let Some(next) = lines.get(n + 1)
             && next.trim_start().starts_with("text(")
             && let Some((last, header, text)) = text_statement(&lines, n + 1)
@@ -161,7 +175,7 @@ pub fn split_text(lua_text: &str) -> (String, Texts) {
         }
         n += 1;
     }
-    let mut out_lines: Vec<&str> = Vec::with_capacity(lines.len());
+    let mut out_lines: Vec<Cow<'_, str>> = Vec::with_capacity(lines.len());
     let mut texts = Texts::default();
     let mut b = 0;
     let mut n = 0;
@@ -183,9 +197,18 @@ pub fn split_text(lua_text: &str) -> (String, Texts) {
             }
             let anchor = lines.get(after).and_then(|l| l.trim().strip_prefix("::")?.strip_suffix("::")).filter(|l| !l.starts_with('_'));
             let at_end = after >= lines.len() || lines[after].starts_with("tail \"");
-            if anchor.is_some() || at_end {
+            if anchor.is_some() || at_end || editable.is_some() {
+                let mut before = anchor.map(str::to_owned);
+                if before.is_none() && !at_end {
+                    let mut local = format!("_dialogue_{}", blocks[b].2.id);
+                    while lua_text.contains(&format!("::{local}::")) {
+                        local.push('_');
+                    }
+                    out_lines.push(Cow::Owned(format!("::{local}::")));
+                    before = Some(local);
+                }
                 for (_, _, m) in &blocks[b..=end] {
-                    texts.messages.push(Message { before: anchor.map(str::to_string), ..m.clone() });
+                    texts.messages.push(Message { before: before.clone(), ..m.clone() });
                 }
                 // the blank lines between the blocks go with them
                 n = blocks[end].1 + 1;
@@ -193,12 +216,12 @@ pub fn split_text(lua_text: &str) -> (String, Texts) {
                 continue;
             }
             // not before a label of the code: these stay in the text
-            out_lines.extend(&lines[n..=blocks[end].1]);
+            out_lines.extend(lines[n..=blocks[end].1].iter().copied().map(Cow::Borrowed));
             n = blocks[end].1 + 1;
             b = end + 1;
             continue;
         }
-        out_lines.push(lines[n]);
+        out_lines.push(Cow::Borrowed(lines[n]));
         n += 1;
     }
     let mut out = out_lines.join("\n");

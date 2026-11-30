@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Skies of Arcadia Legends</title>
+<link rel="icon" href="data:,">
+<style>
+  html, body { margin: 0; height: 100%; background: #151515; color: #c4c4c4; font: 13px system-ui, sans-serif; }
+  main { min-height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; }
+  canvas { width: min(96vw, calc(96vh * 4 / 3 - 60px)); aspect-ratio: 4 / 3; background: #000; }
+  button { font: inherit; padding: 8px 22px; border: 0; border-radius: 4px; background: #2f8f46; color: #fff; cursor: pointer; }
+  #status { color: #8a8a8a; min-height: 1.2em; text-align: center; max-width: 90vw; }
+  #status.error { color: #e05050; }
+</style>
+</head>
+<body>
+<main>
+  <canvas id="screen" width="640" height="480"></canvas>
+  <button id="start">Start</button>
+  <div id="status">Enter is START; Z X A S are A B X Y; C is Z; Q and W are L and R; the arrows are the control pad.</div>
+</main>
+<script type="module">
+import { run } from './soal.js';
+
+const query = new URLSearchParams(location.search);
+const status = document.getElementById('status');
+const button = document.getElementById('start');
+// what a test reads: the state of the run, the port's last lines, how it ended
+const report = (window.__soal = { phase: 'idle', shown: 0, work: 0, lines: [], error: null, exit: null, waiting: null });
+// A scene that is not in the export: the game asks for its files frame after frame and shows nothing.
+const absent = new Map();
+function noteAbsent(line) {
+  const name = /DVD: no such file: (\S+)/.exec(line)?.[1];
+  if (!name) return;
+  absent.set(name, (absent.get(name) ?? 0) + 1);
+  if (absent.get(name) === 50) {
+    report.waiting = name;
+    status.className = 'error';
+    status.textContent = `The game waits for ${name}, which is not in this export.`;
+  }
+}
+// ?renderer=software, ?mute, ?frames=N, ?auto, ?verbose, and any of the port's settings: ?SOAL_PAD=...
+const env = Object.fromEntries([...query].filter(([name]) => name.startsWith('SOAL_')));
+
+async function start() {
+  button.hidden = true;
+  report.phase = 'loading';
+  status.textContent = 'Loading…';
+  try {
+    const handle = await run(document.getElementById('screen'), {
+      renderer: query.get('renderer') ?? 'webgl2',
+      mute: query.has('mute'),
+      frames: Number(query.get('frames')) || 0,
+      env,
+      log: (line) => {
+        report.lines.push(line);
+        noteAbsent(line);
+        if (report.lines.length > 400) report.lines.shift();
+        if (query.has('verbose')) console.log(line);
+      },
+    });
+    report.phase = 'running';
+    status.textContent = '';
+    const tick = setInterval(() => ((report.shown = handle.state.shown), (report.work = handle.state.work)), 100);
+    report.exit = await handle.done;
+    clearInterval(tick);
+    report.shown = handle.state.shown;
+    report.work = handle.state.work;
+    report.phase = 'ended';
+    status.textContent = 'The game ended.';
+  } catch (error) {
+    report.phase = 'failed';
+    report.error = String(error && error.stack ? error.stack : error);
+    status.className = 'error';
+    status.textContent = String(error);
+  }
+}
+
+button.addEventListener('click', start);
+if (query.has('auto')) start();
+</script>
+</body>
+</html>

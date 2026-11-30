@@ -120,11 +120,12 @@ pub struct MapChanges {
     pub fields: Vec<MapEdit>,
     /// Words of value lists: (id, index, value).
     pub values: Vec<(u32, usize, i32)>,
+    pub textures: std::collections::BTreeMap<(u32,usize),String>,
 }
 
 impl MapChanges {
     pub fn is_empty(&self) -> bool {
-        self.copies.is_empty() && self.fields.is_empty() && self.values.is_empty()
+        self.copies.is_empty() && self.fields.is_empty() && self.values.is_empty() && self.textures.is_empty()
     }
 }
 
@@ -144,7 +145,7 @@ pub fn apply_map_changes(data: &[u8], c: &MapChanges) -> Result<Vec<u8>, String>
 /// and a letter, any case (`me201a` is 201, `a`).
 pub fn scene_of(stem: &str) -> Option<(u16, char)> {
     let b = stem.as_bytes();
-    if b.len() != 6 || !stem[..2].eq_ignore_ascii_case("me") || !b[2..5].iter().all(u8::is_ascii_digit) {
+    if b.len() != 6 || !b[..2].eq_ignore_ascii_case(b"me") || !b[2..5].iter().all(u8::is_ascii_digit) {
         return None;
     }
     let number: u16 = stem[2..5].parse().ok()?;
@@ -182,6 +183,31 @@ impl Project {
         self.root.join("scripts").join("field").join(format!("{stem}.lua"))
     }
 
+    pub fn actors_dir(&self, stem: &str) -> PathBuf {
+        self.lua_path(stem).with_file_name(format!("{stem}.actors"))
+    }
+
+    fn source_lock(&self) -> Result<std::fs::File, String> {
+        let dir = self.root.join("build");
+        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        let lock = std::fs::File::options()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(dir.join(".scene-sources.lock"))
+            .map_err(|e| e.to_string())?;
+        lock.lock().map_err(|e| e.to_string())?;
+        Ok(lock)
+    }
+
+    fn expanded_source(&self, stem: &str) -> Result<String, String> {
+        let main = crate::actor_scripts::read(&self.lua_path(stem))?;
+        if !main.contains("-- @actor ") && !self.actors_dir(stem).exists() {
+            return Ok(main);
+        }
+        crate::actor_scripts::expand(&main, &crate::actor_scripts::files(&self.actors_dir(stem))?)
+    }
+
     /// The messages of a script, apart from its Lua text (`sct::messages`).
     pub fn texts_path(&self, stem: &str) -> PathBuf {
         self.root.join("scripts").join("field").join(format!("{stem}.texts.json"))
@@ -214,6 +240,9 @@ impl Project {
             let w: Vec<&str> = line.split_whitespace().collect();
             let id: u32 = w.first().and_then(|s| s.parse().ok()).ok_or_else(bad)?;
             match w[1..] {
+                ["texture", slot, asset] if crate::assets::valid_id(asset) => {
+                    out.textures.insert((id,slot.parse().map_err(|_|bad())?),asset.to_owned());
+                }
                 ["copy", from] => out.copies.push((id, from.parse().map_err(|_| bad())?)),
                 ["value", index, v] => out.values.push((id, index.parse().map_err(|_| bad())?, v.parse().map_err(|_| bad())?)),
                 [field, x, y, z] => {
@@ -245,8 +274,8 @@ impl Project {
         for (id, index, value) in &c.values {
             text += &format!("{id} value {index} {value}\n");
         }
-        std::fs::create_dir_all(path.parent().unwrap()).map_err(|e| e.to_string())?;
-        std::fs::write(&path, text).map_err(|e| format!("{}: {e}", path.display()))
+        for ((id, slot), asset) in &c.textures { text += &format!("{id} texture {slot} {asset}\n"); }
+        crate::assets::atomic_write(&path,text.as_bytes())
     }
 
     /// Maps the project changes (`a101b.mld`).
@@ -279,10 +308,14 @@ impl Project {
                         .map(|e| e.path())
                         .find(|p| p.file_name().is_some_and(|n| n.to_string_lossy().eq_ignore_ascii_case(&map)))
                         .ok_or_else(|| format!("the disc has no field/{map}"))?;
-                    let data = apply_map_changes(&crate::paths::load(&source)?, &self.map_edits(&map)?)?;
+                    let edits = self.map_edits(&map)?;
+                    let data = apply_map_changes(&crate::paths::load(&source)?, &edits)?;
+                    let data = if edits.textures.is_empty() { data } else {
+                        crate::map_file::bind_textures(&data, &edits.textures, &self.root)?
+                    };
                     let out = self.map_output(&map);
                     std::fs::create_dir_all(out.parent().unwrap()).map_err(|e| e.to_string())?;
-                    std::fs::write(&out, &data).map_err(|e| format!("{}: {e}", out.display()))?;
+                    crate::assets::atomic_write(&out,&data)?;
                     Ok(Saved::Compiled(data.len()))
                 })();
                 (map, r)
@@ -367,6 +400,7 @@ impl Project {
             .map(|rd| {
                 rd.filter_map(|e| e.ok())
                     .filter_map(|e| {
+                        if !e.path().is_file() { return None; }
                         let name = e.file_name().to_str()?.to_string();
                         name.strip_suffix(".lua").map(str::to_string)
                     })
@@ -379,7 +413,14 @@ impl Project {
 
     fn stale(&self, stem: &str) -> bool {
         let time = |p: PathBuf| std::fs::metadata(p).and_then(|m| m.modified()).ok();
-        let source = time(self.lua_path(stem)).max(time(self.texts_path(stem)));
+        let mut source = time(self.lua_path(stem)).max(time(self.texts_path(stem)));
+        let dir = self.actors_dir(stem);
+        if dir.is_dir() {
+            let Ok(files) = crate::actor_scripts::files(&dir) else {
+                return true;
+            };
+            source = source.max(time(dir)).max(files.into_values().filter_map(time).max());
+        }
         match (source, time(self.sct_path(stem))) {
             (Some(lua), Some(sct)) => sct < lua,
             (Some(_), None) => true,
@@ -412,6 +453,7 @@ impl Project {
 
     /// The Lua text of a script: the project's source, else the disc's script decompiled, its messages
     /// apart (`texts`).
+    #[cfg(test)]
     pub fn source(&self, entry: &Entry) -> Result<String, String> {
         Ok(self.source_and_texts(entry)?.0)
     }
@@ -420,9 +462,9 @@ impl Project {
     /// messages had a file of their own keeps them in its text), else the disc's script decompiled and
     /// taken apart.
     pub fn source_and_texts(&self, entry: &Entry) -> Result<(String, Texts), String> {
-        let own = self.lua_path(&entry.stem);
         if entry.origin != Origin::Disc {
-            let text = std::fs::read_to_string(&own).map_err(|e| format!("{}: {e}", own.display()))?;
+            let _lock = self.source_lock()?;
+            let text = self.expanded_source(&entry.stem)?;
             return Ok((text, self.texts(&entry.stem)?));
         }
         let disc = entry.disc.as_ref().ok_or("no disc file")?;
@@ -444,41 +486,104 @@ impl Project {
 
     /// Write the source and its messages and compile them; the SCT is replaced only when they compile.
     pub fn save(&self, stem: &str, text: &str, texts: &Texts) -> Result<Saved, String> {
-        let lua = self.lua_path(stem);
-        std::fs::create_dir_all(lua.parent().unwrap()).map_err(|e| e.to_string())?;
-        std::fs::write(&lua, text).map_err(|e| format!("{}: {e}", lua.display()))?;
-        let file = self.texts_path(stem);
-        if texts.is_empty() {
-            if file.exists() {
-                std::fs::remove_file(&file).map_err(|e| format!("{}: {e}", file.display()))?;
-            }
-        } else {
-            std::fs::write(&file, texts.to_json()).map_err(|e| format!("{}: {e}", file.display()))?;
-        }
-        self.compile(stem, text, texts)
+        self.save_checked(stem, text, texts, None)
     }
 
-    fn compile(&self, stem: &str, text: &str, texts: &Texts) -> Result<Saved, String> {
+    pub fn save_checked(
+        &self,
+        stem: &str,
+        text: &str,
+        texts: &Texts,
+        original: Option<(Origin, &str, &Texts)>,
+    ) -> Result<Saved, String> {
+        let _lock = self.source_lock()?;
+        let main = self.lua_path(stem);
+        if let Some((origin, saved, saved_texts)) = original {
+            let changed = if origin == Origin::Disc {
+                main.try_exists().map_err(|e| e.to_string())?
+            } else {
+                !main.is_file() || self.expanded_source(stem)? != saved || &self.texts(stem)? != saved_texts
+            };
+            if changed {
+                return Err(format!(
+                    "{stem} changed on disk. Reopen its script to load those edits before saving."
+                ));
+            }
+        }
+        let dir = self.actors_dir(stem);
+        let (root, parts) = crate::actor_scripts::partition(text)?;
+        let mut paths = crate::actor_scripts::files(&dir)?;
+        let mut updates = Vec::new();
+        if main.is_file() && !paths.is_empty() {
+            for (&id, path) in paths.iter().filter(|(id, _)| !parts.contains_key(id)) {
+                // An unfinished Lua long string may hide an existing marker from the lexer.
+                // Keep the module on disk until the author has actually removed its markers.
+                let anchor = format!("-- @actor M{id:05}");
+                let end = format!("-- @endactor M{id:05}");
+                if text.lines().any(|l| l.trim_end() == anchor || l.trim_end() == end) {
+                    return Err(format!("M{id:05} has an actor marker inside a string or comment. Check its boundaries before saving."));
+                }
+                updates.push((path.clone(), None));
+            }
+            paths.retain(|id,_| parts.contains_key(id));
+        }
+        for (id, body) in parts {
+            let path = match paths.get(&id) {
+                Some(path) => path.clone(),
+                None => {
+                    let path = dir.join(format!("M{id:05}.lua"));
+                    if std::fs::symlink_metadata(&path).is_ok() {
+                        return Err(format!("Actor destination already exists: {}", path.display()));
+                    }
+                    paths.insert(id, path.clone());
+                    path
+                }
+            };
+            updates.push((path, Some(body.into_bytes())));
+        }
+        updates.push((
+            self.texts_path(stem),
+            (!texts.is_empty()).then(|| texts.to_json().into_bytes()),
+        ));
+        updates.push((main, Some(root.into_bytes())));
+        crate::actor_scripts::write_sources(updates)?;
+        self.compile(stem, text, texts, &paths)
+    }
+
+    fn compile(
+        &self,
+        stem: &str,
+        text: &str,
+        texts: &Texts,
+        paths: &std::collections::BTreeMap<u32, PathBuf>,
+    ) -> Result<Saved, String> {
         match sct::messages::compile(text, texts) {
             Ok(bytes) => {
-                let sct = self.sct_path(stem);
-                std::fs::create_dir_all(sct.parent().unwrap()).map_err(|e| e.to_string())?;
-                std::fs::write(&sct, &bytes).map_err(|e| format!("{}: {e}", sct.display()))?;
+                crate::assets::atomic_write(&self.sct_path(stem), &bytes)?;
                 Ok(Saved::Compiled(bytes.len()))
             }
-            Err(e) => Ok(Saved::NotCompiled(e)),
+            Err(e) => Ok(Saved::NotCompiled(crate::actor_scripts::diagnostic(text, &e, paths))),
         }
     }
 
     /// Compile every source again and write the aliases of `scenes.txt` (reported as `scenes.txt`).
     pub fn build(&self) -> Vec<(String, Result<Saved, String>)> {
+        let _lock = match self.source_lock() {
+            Ok(lock) => lock,
+            Err(e) => return vec![("scripts".into(), Err(e))],
+        };
         let mut out: Vec<(String, Result<Saved, String>)> = self
             .sources()
             .into_iter()
             .map(|stem| {
-                let r = std::fs::read_to_string(self.lua_path(&stem))
-                    .map_err(|e| e.to_string())
-                    .and_then(|text| self.compile(&stem, &text, &self.texts(&stem)?));
+                let r = self.expanded_source(&stem).and_then(|text| {
+                    self.compile(
+                        &stem,
+                        &text,
+                        &self.texts(&stem)?,
+                        &crate::actor_scripts::files(&self.actors_dir(&stem))?,
+                    )
+                });
                 (stem, r)
             })
             .collect();
@@ -490,12 +595,14 @@ impl Project {
 
     /// Take a script out of the project: the disc's version applies again (or a new script is gone).
     pub fn remove(&self, stem: &str) -> Result<(), String> {
-        for p in [self.lua_path(stem), self.texts_path(stem), self.sct_path(stem)] {
-            if p.exists() {
-                std::fs::remove_file(&p).map_err(|e| format!("{}: {e}", p.display()))?;
-            }
-        }
-        Ok(())
+        let _lock = self.source_lock()?;
+        let paths = crate::actor_scripts::files(&self.actors_dir(stem))?;
+        let updates = paths
+            .into_values()
+            .chain([self.lua_path(stem), self.texts_path(stem), self.sct_path(stem)])
+            .map(|path| (path, None))
+            .collect();
+        crate::actor_scripts::write_sources(updates)
     }
 }
 
@@ -557,6 +664,7 @@ mod tests {
                 MapEdit { id: 4113, field: Field::Rotation, value: [0.0, 90.0, 0.0] },
             ],
             values: vec![(4114, 8, 35)],
+            ..Default::default()
         };
         p.set_map_edits("field/A101B.mld", &edits).unwrap();
         assert_eq!(p.edited_maps(), vec!["a101b.mld".to_string()]);

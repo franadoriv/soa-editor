@@ -2,9 +2,8 @@
  * time. Host code (docs/port.md, "Running live").
  *
  * This file is the Windows form, on the system's own interfaces (a window with GDI, waveOut, the
- * keyboard and XInput), so that the program needs nothing beside itself. Other systems get the
- * headless port only, until a form of this file for them exists (the interface in port_host.h is
- * what an SDL version would implement).
+ * keyboard and XInput), so that the program needs nothing beside itself. On macOS these functions
+ * call the native SDL frontend. Linux uses the headless implementation.
  *
  * SOAL_WINDOW=1 or 0 asks for the window or forbids it; unset, a run that is not scripted (no
  * SOAL_FRAMES, SOAL_DUMP, SOAL_VIDEO or SOAL_WAV) gets one. SOAL_SCALE is the window's size in
@@ -22,6 +21,7 @@
 #include "port_host.h"
 
 #ifdef _WIN32
+#include "live_settings.h"
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <mmsystem.h>
@@ -36,7 +36,7 @@
 static int live = -1, with_gl;
 static HWND window;
 static HDC window_dc;
-static int scale = 2;
+static int window_width, window_height;
 static LARGE_INTEGER frequency, due, last_end;
 static HWAVEOUT wave;
 static WAVEHDR headers[SOUND_BUFFERS];
@@ -93,15 +93,14 @@ int port_live_open(void)
         wanted = !getenv("SOAL_FRAMES") && !getenv("SOAL_DUMP") && !getenv("SOAL_VIDEO") && !getenv("SOAL_WAV");
     }
     if (!wanted) return 0;
-    scale = (int)port_setting_number("SOAL_SCALE", 2);
-    if (scale < 1) scale = 1;
+    live_window_dimensions((int)port_setting_number("SOAL_SCALE", 2), &window_width, &window_height);
     memset(&class, 0, sizeof class);
     class.lpfnWndProc = on_message;
     class.hInstance = GetModuleHandleA(NULL);
     class.hCursor = LoadCursorA(NULL, IDC_ARROW);
     class.lpszClassName = "soal-port";
     RegisterClassA(&class);
-    box.left = box.top = 0, box.right = WIDTH * scale, box.bottom = HEIGHT * scale;
+    box.left = box.top = 0, box.right = window_width, box.bottom = window_height;
     AdjustWindowRect(&box, WS_OVERLAPPEDWINDOW & ~(WS_THICKFRAME | WS_MAXIMIZEBOX), FALSE);
     window = CreateWindowExA(0, class.lpszClassName, TITLE,
                              WS_OVERLAPPEDWINDOW & ~(WS_THICKFRAME | WS_MAXIMIZEBOX), CW_USEDEFAULT, CW_USEDEFAULT,
@@ -117,7 +116,7 @@ int port_live_open(void)
     QueryPerformanceCounter(&due);
     open_sound();
     live = 1;
-    port_log("running live in a %dx%d window", WIDTH * scale, HEIGHT * scale);
+    port_log("running live in a %dx%d window", window_width, window_height);
     return 1;
 }
 
@@ -151,7 +150,10 @@ void port_live_frame(const uint8_t *rgb)
         info.bmiHeader.biPlanes = 1;
         info.bmiHeader.biBitCount = 32;
         info.bmiHeader.biCompression = BI_RGB;
-        StretchDIBits(window_dc, 0, 0, WIDTH * scale, HEIGHT * scale, 0, 0, WIDTH, HEIGHT, pixels, &info,
+        int w, h;
+        live_content_size(window_width, window_height, &w, &h);
+        if (w != window_width || h != window_height) PatBlt(window_dc, 0, 0, window_width, window_height, BLACKNESS);
+        StretchDIBits(window_dc, (window_width - w) / 2, (window_height - h) / 2, w, h, 0, 0, WIDTH, HEIGHT, pixels, &info,
                       DIB_RGB_COLORS, SRCCOPY);
     }
     while (PeekMessageA(&message, NULL, 0, 0, PM_REMOVE)) {
@@ -256,12 +258,35 @@ void port_live_gl_swap(void)
 
 void port_live_size(int *width, int *height)
 {
-    *width = WIDTH * scale, *height = HEIGHT * scale;
+    *width = window_width, *height = window_height;
 }
 
-static int held(int key)
+static int keyboard_code(const char *name)
 {
-    return (GetAsyncKeyState(key) & 0x8000) != 0;
+    static const struct { const char *name; int code; } keys[] = {
+        {"Enter", VK_RETURN}, {"Space", VK_SPACE}, {"Tab", VK_TAB}, {"Backspace", VK_BACK},
+        {"Up", VK_UP}, {"Down", VK_DOWN}, {"Left", VK_LEFT}, {"Right", VK_RIGHT},
+        {"Insert", VK_INSERT}, {"Delete", VK_DELETE}, {"Home", VK_HOME}, {"End", VK_END},
+        {"PageUp", VK_PRIOR}, {"PageDown", VK_NEXT}, {"Left Shift", VK_LSHIFT}, {"Right Shift", VK_RSHIFT},
+        {"Left Ctrl", VK_LCONTROL}, {"Right Ctrl", VK_RCONTROL}
+    };
+    if (name[0] && !name[1] && ((name[0] >= 'A' && name[0] <= 'Z') || (name[0] >= '0' && name[0] <= '9')))
+        return name[0];
+    if (name[0] == 'F' && name[1] >= '1' && name[1] <= '9') {
+        char *end;
+        long n = strtol(name + 1, &end, 10);
+        if (!*end && n <= 12) return VK_F1 + (int)n - 1;
+    }
+    for (size_t i = 0; i < sizeof keys / sizeof keys[0]; ++i) {
+        if (strcmp(name, keys[i].name) == 0) return keys[i].code;
+    }
+    return 0;
+}
+
+static int key_held(int code, const void *state)
+{
+    (void)state;
+    return (GetAsyncKeyState(code) & 0x8000) != 0;
 }
 
 static int8_t axis(int value)
@@ -325,43 +350,28 @@ void port_live_pad(PortPad *pad)
     memset(pad, 0, sizeof *pad);
     if (!port_live_open()) return;
     if (GetForegroundWindow() == window) {
-        if (held(VK_RETURN)) pad->buttons |= 0x1000;
-        if (held('Z')) pad->buttons |= 0x0100;
-        if (held('X')) pad->buttons |= 0x0200;
-        if (held('A')) pad->buttons |= 0x0400;
-        if (held('S')) pad->buttons |= 0x0800;
-        if (held('C')) pad->buttons |= 0x0010;
-        if (held('Q')) pad->buttons |= 0x0040, pad->trigger_left = 255;
-        if (held('W')) pad->buttons |= 0x0020, pad->trigger_right = 255;
-        if (held(VK_LEFT)) pad->buttons |= 0x0001;
-        if (held(VK_RIGHT)) pad->buttons |= 0x0002;
-        if (held(VK_DOWN)) pad->buttons |= 0x0004;
-        if (held(VK_UP)) pad->buttons |= 0x0008;
-        pad->stick_x = (int8_t)(held('H') ? 100 : held('F') ? -100 : 0);
-        pad->stick_y = (int8_t)(held('T') ? 100 : held('G') ? -100 : 0);
-        pad->c_x = (int8_t)(held('L') ? 100 : held('J') ? -100 : 0);
-        pad->c_y = (int8_t)(held('I') ? 100 : held('K') ? -100 : 0);
+        live_read_keyboard(pad, keyboard_code, key_held, NULL);
     }
     if (controller(&state)) {
         const XINPUT_GAMEPAD *g = &state.Gamepad;
-        if (g->wButtons & XINPUT_GAMEPAD_START) pad->buttons |= 0x1000;
-        if (g->wButtons & XINPUT_GAMEPAD_A) pad->buttons |= 0x0100;
-        if (g->wButtons & XINPUT_GAMEPAD_B) pad->buttons |= 0x0200;
-        if (g->wButtons & XINPUT_GAMEPAD_X) pad->buttons |= 0x0400;
-        if (g->wButtons & XINPUT_GAMEPAD_Y) pad->buttons |= 0x0800;
-        if (g->wButtons & XINPUT_GAMEPAD_RIGHT_SHOULDER) pad->buttons |= 0x0010;
-        if (g->wButtons & XINPUT_GAMEPAD_DPAD_LEFT) pad->buttons |= 0x0001;
-        if (g->wButtons & XINPUT_GAMEPAD_DPAD_RIGHT) pad->buttons |= 0x0002;
-        if (g->wButtons & XINPUT_GAMEPAD_DPAD_DOWN) pad->buttons |= 0x0004;
-        if (g->wButtons & XINPUT_GAMEPAD_DPAD_UP) pad->buttons |= 0x0008;
-        if (g->bLeftTrigger > 200) pad->buttons |= 0x0040;
-        if (g->bRightTrigger > 200) pad->buttons |= 0x0020;
-        if (g->bLeftTrigger > pad->trigger_left) pad->trigger_left = g->bLeftTrigger;
-        if (g->bRightTrigger > pad->trigger_right) pad->trigger_right = g->bRightTrigger;
-        if (axis(g->sThumbLX)) pad->stick_x = axis(g->sThumbLX);
-        if (axis(g->sThumbLY)) pad->stick_y = axis(g->sThumbLY);
-        if (axis(g->sThumbRX)) pad->c_x = axis(g->sThumbRX);
-        if (axis(g->sThumbRY)) pad->c_y = axis(g->sThumbRY);
+        static const struct { WORD bit; GamepadInput input; } buttons[] = {
+            {XINPUT_GAMEPAD_A,GP_SOUTH}, {XINPUT_GAMEPAD_B,GP_EAST}, {XINPUT_GAMEPAD_X,GP_WEST}, {XINPUT_GAMEPAD_Y,GP_NORTH},
+            {XINPUT_GAMEPAD_START,GP_START}, {XINPUT_GAMEPAD_BACK,GP_BACK},
+            {XINPUT_GAMEPAD_LEFT_SHOULDER,GP_LB}, {XINPUT_GAMEPAD_RIGHT_SHOULDER,GP_RB},
+            {XINPUT_GAMEPAD_LEFT_THUMB,GP_LS}, {XINPUT_GAMEPAD_RIGHT_THUMB,GP_RS},
+            {XINPUT_GAMEPAD_DPAD_LEFT,GP_LEFT}, {XINPUT_GAMEPAD_DPAD_RIGHT,GP_RIGHT},
+            {XINPUT_GAMEPAD_DPAD_DOWN,GP_DOWN}, {XINPUT_GAMEPAD_DPAD_UP,GP_UP}
+        };
+        PhysicalGamepad physical = {0};
+        for (size_t i = 0; i < sizeof buttons / sizeof buttons[0]; i++)
+            physical.input[buttons[i].input] = (g->wButtons & buttons[i].bit) ? 255 : 0;
+        physical.input[GP_LT] = g->bLeftTrigger;
+        physical.input[GP_RT] = g->bRightTrigger;
+        physical.lx = axis(g->sThumbLX);
+        physical.ly = axis(g->sThumbLY);
+        physical.rx = axis(g->sThumbRX);
+        physical.ry = axis(g->sThumbRY);
+        live_apply_gamepad(pad, &physical);
     }
 }
 
@@ -378,7 +388,62 @@ void port_live_rumble(int on)
     XInputSetState((DWORD)controller_slot, &vibration);
 }
 
-#else /* no window on this system yet: the port runs headless */
+#elif defined(__wasi__)
+
+#define HOST_IMPORT(name) __attribute__((import_module("soal"), import_name(#name)))
+HOST_IMPORT(open) int macos_open(int scale, int mute);
+HOST_IMPORT(frame) int macos_frame(const uint8_t *rgb, int fast);
+HOST_IMPORT(sound) void macos_sound(const int16_t *frames, unsigned count);
+HOST_IMPORT(pad) void macos_pad(PortPad *pad);
+HOST_IMPORT(rumble) void macos_rumble(int on);
+HOST_IMPORT(title) void macos_title(const char *note, unsigned length);
+
+int port_live_open(void)
+{
+    static int live = -1;
+    if (live >= 0) return live;
+    long wanted = port_setting_number("SOAL_WINDOW", -1);
+    if (wanted < 0) {
+        wanted = !getenv("SOAL_FRAMES") && !getenv("SOAL_DUMP") && !getenv("SOAL_VIDEO") && !getenv("SOAL_WAV");
+    }
+    live = 0;
+    if (wanted) {
+        live = macos_open((int)port_setting_number("SOAL_SCALE", 2), port_setting_number("SOAL_MUTE", 0) != 0);
+        if (!live) exit(1);
+    }
+    return live;
+}
+
+void port_live_frame(const uint8_t *rgb)
+{
+    if (port_live_open()) {
+        int result = macos_frame(rgb, port_fast);
+        if (result) exit(result < 0 ? 1 : 0);
+    }
+}
+
+void port_live_sound(const int16_t *frames, unsigned count)
+{
+    if (port_live_open() && !port_fast) macos_sound(frames, count);
+}
+
+void port_live_pad(PortPad *pad)
+{
+    memset(pad, 0, sizeof *pad);
+    if (port_live_open()) macos_pad(pad);
+}
+
+void port_live_rumble(int on)
+{
+    if (port_live_open()) macos_rumble(on);
+}
+
+void port_live_title(const char *note)
+{
+    if (port_live_open()) macos_title(note, note ? (unsigned)strlen(note) : 0);
+}
+
+#else /* Linux runs headless. */
 
 int port_live_open(void) { return 0; }
 void port_live_frame(const uint8_t *rgb) { (void)rgb; }

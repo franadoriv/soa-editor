@@ -32,6 +32,13 @@ impl Camera {
         [self.target[0] + self.dist * cp * sy, self.target[1] + self.dist * sp, self.target[2] + self.dist * cp * cy]
     }
 
+    /// Pixel location of a world point in front of the near plane.
+    pub fn screen_point(&self, position: [f32; 3], width: usize, height: usize) -> Option<(f32, f32)> {
+        let view = View::new(self, width, height);
+        let point = view.to_view(position);
+        (point[2] >= view.near).then(|| view.screen(point))
+    }
+
     /// The direction the camera looks in.
     pub fn forward(&self) -> [f32; 3] {
         norm(sub(self.target, self.eye()))

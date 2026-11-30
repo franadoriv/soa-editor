@@ -1,5 +1,6 @@
 #include "game/ship_battle/sb_control.h"
 #include "game/memory.h"
+#include "game/script/scpt_names.h"
 
 typedef sbCommandResult Result;
 typedef sbCommandPhase Row;
@@ -596,8 +597,8 @@ s32 sbChooseInitiative(Row *row)
 void sbSetMenuRows(s32 firstRowIndex, s32 secondRowIndex) { sbMenuSetOptionRowIndices(firstRowIndex, secondRowIndex); }
 /* [V] Single-blr script hooks; callers overwrite r3 before using a result. */
 void fn_80147DC8(s32 first, s32 second) {}
-void sbExitToScript(char *name) { mapRequestWarpByName(name); scptSetSystemVar15(0x9C40); }
-void sbReturnToFieldScript(void) { mapRequestWarpByName(lbl_802E5E68); scptSetSystemVar15(0x9C40); }
+void sbExitToScript(char *name) { mapRequestWarpByName(name); scptSetSystemVar15(SCPT_ARRIVAL_FROM_SHIP_BATTLE); }
+void sbReturnToFieldScript(void) { mapRequestWarpByName(lbl_802E5E68); scptSetSystemVar15(SCPT_ARRIVAL_FROM_SHIP_BATTLE); }
 void sbEnterBattleScript(char *name)
 {
     mapSavePlayerPose();

@@ -250,6 +250,105 @@ pub fn add_copies(d: &[u8], copies: &[(u32, u32)]) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
+/// Bind imported textures to slots on the first (viewport) model of each edited object.
+/// Model blocks and model lists may be shared. Give only the edited record a private list and
+/// block, with its own NJTL names. The NJTL relocation table still addresses the same fields.
+pub fn bind_textures(
+    data: &[u8],
+    bindings: &std::collections::BTreeMap<(u32, usize), String>,
+    project: &std::path::Path,
+) -> Result<Vec<u8>, String> {
+    use crate::ninja::{chunk, mld};
+    use std::collections::BTreeMap;
+    let dir = header(data)?.textures;
+    let mld = mld::parse(data)?;
+    let payload = mld.textures.first().ok_or("map has no embedded texture directory")?.offset;
+    let directory_end = dir + 4 + 44 * mld.textures.len();
+    let payloads = data.get(payload..).ok_or("missing texture payload")?;
+    let original_end = mld.textures.last().map(|t| t.offset + t.size).unwrap();
+    if original_end > data.len() {
+        return Err("truncated map texture data".into());
+    }
+    let mut out = data.get(..payload).ok_or("texture directory outside map")?.to_vec();
+    let mut assets = BTreeMap::new();
+    let mut objects = BTreeMap::new();
+    for (&(object, slot), asset) in bindings {
+        if !assets.contains_key(asset) {
+            if mld.textures.iter().any(|t| t.name.eq_ignore_ascii_case(asset)) {
+                return Err(format!("texture name {asset} already in map"));
+            }
+            assets.insert(asset.clone(), crate::assets::game_texture(project, asset)?);
+        }
+        objects.entry(object).or_insert_with(Vec::new).push((slot, asset));
+    }
+    for (object, slots) in objects {
+        let rec = record_of(data, object)?;
+        let list = be32(data, rec + 0x14)? as usize;
+        if list == 0 || be32(data, list)? == 0 {
+            return Err(format!("object {object} has no model"));
+        }
+        let list_size = 4 + 4 * be32(data, list)? as usize;
+        let block = mld::model_block(data, be32(data, list + 4)? as usize)?;
+        let off = block.offset;
+        let tex = off + be32(data, off + 8)? as usize;
+        let (_, res) = chunk(data, tex)?;
+        let names = res.u32(0)? as usize;
+        let mut njtl = res.d.to_vec();
+        for (slot, id) in slots {
+            if slot >= block.textures.len() {
+                return Err(format!("object {object} has no material slot {slot}"));
+            }
+            let ptr = njtl.len() as u32;
+            put32(&mut njtl, names + slot * 12, ptr)?;
+            njtl.extend_from_slice(id.as_bytes());
+            njtl.push(0);
+        }
+        njtl.resize(njtl.len().next_multiple_of(4), 0);
+        let reloc = tex + 8 + res.d.len();
+        let (tag, pof) = chunk(data, reloc)?;
+        if tag != b"POF0" {
+            return Err("missing NJTL relocation table".into());
+        }
+        let new_list = out.len();
+        out.extend_from_slice(data.get(list..list + list_size).ok_or("invalid model list")?);
+        out.resize(out.len().next_multiple_of(32), 0);
+        let new_block = out.len();
+        put32(&mut out, rec + 0x14, new_list as u32)?;
+        put32(&mut out, new_list + 4, new_block as u32)?;
+        out.extend_from_slice(&data[off..off + block.size]);
+        out.resize(out.len().next_multiple_of(4), 0);
+        let new_tex = (out.len() - new_block) as u32;
+        put32(&mut out, new_block + 8, new_tex)?;
+        out.extend_from_slice(b"NJTL");
+        out.extend_from_slice(&(njtl.len() as u32).to_be_bytes());
+        out.extend_from_slice(&njtl);
+        out.extend_from_slice(&data[reloc..reloc + 8 + pof.d.len()]);
+        out.resize(out.len().next_multiple_of(32), 0);
+        let size = (out.len() - new_block) as u32;
+        put32(&mut out, new_block + 4, size)?;
+    }
+    // Original file-relative pointers to directory entries still address the original records.
+    // The loader finds the active directory at header +0x10 and walks its payloads by byte length.
+    let new_dir = out.len() as u32;
+    put32(&mut out, 0x10, new_dir)?;
+    out.extend_from_slice(&((mld.textures.len() + assets.len()) as u32).to_be_bytes());
+    out.extend_from_slice(&data[dir + 4..directory_end]);
+    for (name, bytes) in &assets {
+        let mut rec = [0; 44];
+        rec[..name.len()].copy_from_slice(name.as_bytes());
+        rec[0x24..0x28].copy_from_slice(&0x00800000u32.to_be_bytes());
+        rec[0x28..].copy_from_slice(&(bytes.len() as u32).to_be_bytes());
+        out.extend_from_slice(&rec);
+    }
+    out.resize(out.len().next_multiple_of(32), 0);
+    out.extend_from_slice(&payloads[..original_end - payload]);
+    for bytes in assets.values() {
+        out.extend_from_slice(bytes);
+    }
+    out.extend_from_slice(&data[original_end..]);
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

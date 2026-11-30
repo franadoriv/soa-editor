@@ -63,6 +63,27 @@ python tools/port/build.py
   libraries of Visual Studio's build tools. The program is `build/port-win/soal.exe`.
 - **Linux**: needs `clang-18 llvm-18 lld-18 gcc-multilib`. The program is `build/port/soal`; it runs without
   a window, for a number of frames (`SOAL_FRAMES`) and writes frames as images when asked (`SOAL_DUMP`).
+- **macOS (Apple Silicon)** uses SDL3 for the window, audio and controls, with OpenGL hardware rendering
+  and 4× MSAA by default. The build preserves the game's 32-bit memory layout through WebAssembly and
+  compiles it ahead of time to ARM64. The executable embeds that compiled code.
+
+On macOS, finish the matching build and extract the disc as shown above. Then install the tools and set
+`WASI_SDK_PATH` to the extracted ARM64 macOS SDK from [WASI SDK 34](https://github.com/WebAssembly/wasi-sdk/releases/tag/wasi-sdk-34).
+
+```sh
+brew install wabt wasmtime sdl3
+export WASI_SDK_PATH=/path/to/wasi-sdk-34.0-arm64-macos
+python3.12 tools/port/build.py
+open 'build/port-macos/Skies of Arcadia Legends.app'
+```
+
+For terminal output, run `./build/port-macos/soal` from the repository root.
+
+- **Web (prototype)**: the macOS build's game module runs in a browser with a host in JavaScript and WebGL2.
+  The editor's Export window (Project → Export…) makes a folder to serve over HTTP with the scenes chosen
+  from a mod project and only the disc files they and the title read; `tools/port/web_export.py` is the
+  same from a terminal. [port/web/README.md](port/web/README.md) has how it works, how to test it without a
+  window, and what is missing.
 
 Keyboard: Enter is START; Z, X, A, S are A, B, X, Y; C is Z; Q and W are L and R; the arrow keys are the
 control pad; T, F, G, H the main stick; I, J, K, L the C stick; Escape quits. An XInput controller maps as
@@ -74,9 +95,13 @@ Settings are environment variables. The ones most used:
 |---|---|---|
 | `SOAL_SCALE` | the window's size in multiples of 640x480 | 2 |
 | `SOAL_MUTE` | 1 plays at no volume | 0 |
+| `SOAL_GFX` | `soft` uses the software rasterizer | `gl` |
+| `SOAL_MSAA` | MSAA samples on macOS, `0` disables antialiasing | 4 |
 | `SOAL_CARD` | the memory card image of slot A | `saves/card-a.raw` |
 | `SOAL_SCENE_SELECT` | 1 opens the game's own scene selector at each entry into the field | off |
 | `SOAL_SCENE` | start in this scene (`me201a`) about a second after launch, without the logos, the title or its menus | off |
+| `SOAL_NEW_GAME_SCENE` | the title's New Game starts in this scene instead of the game's first one | off |
+| `SOAL_ATTRACT` | 0 leaves out the demos the title plays before it shows | 1 |
 | `SOAL_SCT_TRACE` | file for the trace of the running field script, read by the editor | off |
 | `SOAL_SCT_DIR` | root directory of replacement or new disc files (scripts, maps), with `aliases.txt` for a new scene's map | off |
 | `SOAL_LUA_CHUNK` | a 32-bit PC Lua 5.2.4 bytecode chunk run as an auxiliary coroutine | off |

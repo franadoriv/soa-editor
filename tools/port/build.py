@@ -4,9 +4,10 @@
     python tools/port/build.py [--jobs N] [--clean]
 
 On Windows it builds build/port-win/soal.exe with the LLVM installer's clang (32-bit, MSVC libraries);
-in WSL or Linux, build/port/soal with clang-18 and gcc-multilib (32-bit libc). Both need the matching
-build's outputs in build/GEAE8P (dtk's split objects give the relocations). Nothing from the disc is
-read here: the program loads the DOL and the disc files when it runs.
+in WSL or Linux, build/port/soal with clang-18 and gcc-multilib (32-bit libc). On Apple Silicon it
+builds build/port-macos/soal and a macOS application bundle. All targets need the matching build's
+outputs in build/GEAE8P (dtk's split objects give the relocations). The program loads the DOL and
+disc files when it runs.
 
 What it does:
   1. writes the address of every data symbol (config/GEAE8P/symbols.txt) as a linker script, so the
@@ -26,26 +27,33 @@ import argparse
 import concurrent.futures
 import json
 import os
+import platform
+import plistlib
 import re
 import shutil
 import struct
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 WINDOWS = os.name == "nt"
-CLANG = os.environ.get("BECC_CLANG", r"C:\Program Files\LLVM\bin\clang.exe" if WINDOWS else "clang-18")
-TRIPLE = os.environ.get("BECC_TARGET", "i686-pc-windows-msvc" if WINDOWS else "i386-linux-gnu")
+MACOS = sys.platform == "darwin" and platform.machine() == "arm64"
+WASI_SDK = Path(os.environ.get("WASI_SDK_PATH", ROOT / "build/macos-toolchain/wasi-sdk-34.0-arm64-macos")).resolve()
+CLANG = os.environ.get("BECC_CLANG", str(WASI_SDK / "bin/clang") if MACOS else
+                       r"C:\Program Files\LLVM\bin\clang.exe" if WINDOWS else "clang-18")
+TRIPLE = os.environ.get("BECC_TARGET", "wasm32-wasip1" if MACOS else
+                        "i686-pc-windows-msvc" if WINDOWS else "i386-linux-gnu")
 os.environ["BECC_CLANG"], os.environ["BECC_TARGET"] = CLANG, TRIPLE  # for the compiler wrapper
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import becc  # noqa: E402  (the compiler wrapper, for its signature reader)
 VERSION = "GEAE8P"
-OUT = ROOT / "build" / ("port-win" if WINDOWS else "port")
+OUT = ROOT / "build" / ("port-macos" if MACOS else "port-win" if WINDOWS else "port")
 GEN, OBJ, LOG, FILTERED = OUT / "gen", OUT / "obj", OUT / "log", OUT / "filtered"
 PROGRAM = OUT / ("soal.exe" if WINDOWS else "soal")
 TARGET = "--target=" + TRIPLE
-NM = str(Path(CLANG).with_name("llvm-nm.exe")) if WINDOWS else "nm"
+NM = str(WASI_SDK / "bin/llvm-nm") if MACOS else str(Path(CLANG).with_name("llvm-nm.exe")) if WINDOWS else "nm"
 # Data symbols of the DOL that host code names itself (port/host/os.c).
 HOST_DOL_NAMES = {"__OSArenaLo", "__OSArenaHi"}
 SHIM = ["-include", "port/include/port_shim.h"]
@@ -145,6 +153,11 @@ PATCHES = {
         ("static BOOL OnReset(BOOL f) {", "BOOL OnReset(BOOL f) {"),
     ],
 }
+if MACOS:
+    PATCHES["extern/musyx/src/musyx/runtime/hw_dolphin.c"] += [
+        (f"static void {name}() {{", f"static void {name}(void *task) {{ (void)task;")
+        for name in ("dspInitCallback", "dspResumeCallback", "dspDoneCallback")
+    ]
 DATA_SECTIONS = {".rodata", ".data", ".bss", ".sdata", ".sbss", ".sdata2", ".sbss2", ".ctors", ".dtors"}
 # Variables the SDK headers pin to hardware or low-memory addresses (AT_ADDRESS).
 FIXED = {"__OSBusClock": 0x800000F8, "__OSCoreClock": 0x800000FC,
@@ -324,7 +337,12 @@ def stage_ir(job):
         flags = [*flags, "-I", str(source.parent.relative_to(ROOT))]
     dep = ["-MD", "-MF", str(obj.with_suffix(".d"))]
     if group == "host":
-        common = [CLANG, TARGET, "-fno-pic", "-msse2", "-mfpmath=sse", *flags]
+        common = [CLANG, TARGET, "-fno-pic", *becc.X86_FLAGS, *flags]
+        if MACOS:
+            common += ["-I", str(GEN)]
+            if source == ROOT / "extern/lua/src/ldo.c":
+                # Lua protects calls using setjmp/longjmp. Use standard Wasm exception handling.
+                common += ["-mllvm", "-wasm-enable-sjlj", "-mllvm", "-wasm-use-legacy-eh=false"]
         ok = run_logged([*common, "-c", *dep, str(compiled), "-o", str(obj)], log, notes)
         if ok:  # the same source as IR, only for its signatures
             listing = subprocess.run([*common, "-S", "-emit-llvm", "-O0", "-g0", str(compiled), "-o", "-"],
@@ -353,7 +371,8 @@ def stage_object(job):
     if obj.is_file() and obj.stat().st_mtime >= max(stamp, ir.stat().st_mtime, (GEN / "signatures.txt").stat().st_mtime,
                                                     (GEN / "owners.txt").stat().st_mtime):
         return source, "fresh"
-    ok = run_logged([sys.executable, "tools/port/becc.py", "--stage", "obj", "--externs", str(GEN / "externs.txt"),
+    addresses = ["--addresses", str(GEN / "dol-addresses.txt")] if MACOS else []
+    ok = run_logged([sys.executable, "tools/port/becc.py", "--stage", "obj", "--externs", str(GEN / "externs.txt"), *addresses,
                      "--signatures", str(GEN / "signatures.txt"), "--owners", str(GEN / "owners.txt"),
                      "--unit", "%s/%s" % (group, source.stem), "-o", str(obj)], log)
     if not ok:
@@ -442,11 +461,19 @@ def main():
     parser.add_argument("--clean", action="store_true")
     args = parser.parse_args()
     os.chdir(ROOT)
+    if MACOS and not shutil.which(CLANG):
+        parser.error(f"WASI SDK clang was not found at {CLANG}. Set WASI_SDK_PATH to the extracted SDK.")
+    if sys.platform == "darwin" and not MACOS:
+        parser.error("the macOS target requires Apple Silicon")
     if args.clean and OUT.exists():
         shutil.rmtree(OUT)
 
     data, functions = read_symbols()
     write_if_changed(GEN / "externs.txt", "".join(name + "\n" for name in sorted(data)))
+    if MACOS:
+        write_if_changed(GEN / "dol-addresses.txt", "".join(f"{name} {data[name]}\n" for name in sorted(data)))
+        write_if_changed(GEN / "dol-addresses.h", "".join(
+            f"#define {name} ((uint8_t *)0x{data[name]:08X}u)\n" for name in sorted(HOST_DOL_NAMES)))
     slots = function_slots(functions, data)
     targets = sorted({name for _, name in slots})
     write_if_changed(GEN / "funcptrs.c", "".join([
@@ -459,9 +486,12 @@ def main():
         "};\nconst unsigned port_function_slot_count = %d;\n" % len(slots)]))
 
     # Rebuild everything when the compiler wrapper or the forced header changes.
-    stamp = max(path.stat().st_mtime for path in (
+    inputs = [
         ROOT / "tools/port/becc.py", ROOT / "tools/port/mwfilter.py", ROOT / "tools/port/build.py",
-        ROOT / "port/include/port_shim.h", GEN / "externs.txt"))
+        ROOT / "port/include/port_shim.h", GEN / "externs.txt"]
+    if MACOS:
+        inputs += [ROOT / "tools/port/wasm_abi.py", GEN / "dol-addresses.txt"]
+    stamp = max(path.stat().st_mtime for path in inputs)
     jobs = []
     for group, (patterns, flags) in GROUPS.items():
         for pattern in patterns:
@@ -488,6 +518,10 @@ def main():
         print("  FAILED %s: %s" % (source.relative_to(ROOT), first[:150]))
 
     objects = sorted(path for path in OBJ.rglob("*.o") if path.stem != "stubs")
+    if MACOS:
+        if failed:
+            return 1
+        return link_program_macos(objects, functions, stamp)
     status = link_program_windows(objects, data, functions, stamp) if WINDOWS else \
         link_program_linux(objects, data, functions, stamp)
     if failed:
@@ -505,6 +539,74 @@ def write_stubs(names, stamp):
         "".join("int %s(void) { return port_stub(\"%s\"); }\n" % (name, name) for name in names)]))
     stage_ir(("host", GEN / "stubs.c", GROUPS["host"][1], stamp))
     print("stubs: %d functions without PC code (%s)" % (len(names), (GEN / "stubs.c").relative_to(ROOT).as_posix()))
+
+
+def link_program_macos(objects, functions, stamp):
+    from wasm_abi import rewrite_indirect_calls
+
+    brew = shutil.which("brew") or "/opt/homebrew/bin/brew"
+    dependencies = {name: Path(subprocess.check_output([brew, "--prefix", name], text=True).strip())
+                    for name in ("wabt", "wasmtime", "sdl3")}
+    libc = WASI_SDK / "share/wasi-sysroot/lib/wasm32-wasip1/libc.a"
+    names = sorted((nm(objects, "-u") - nm(objects, "--defined-only") - nm([libc], "--defined-only")) & functions)
+    unadapted = OUT / "raw.wasm"
+    # Reserve the console ranges through the memory-mapped I/O at 0xCC000000.
+    command = [CLANG, TARGET, f"-Wl,--initial-memory={0xD0000000}", "-Wl,-z,stack-size=2097152",
+               "-Wl,--error-limit=0", *map(str, objects), str(OBJ / "host/stubs.o"), "-lsetjmp", "-o", str(unadapted)]
+    write_stubs(names, stamp)
+    # Discover the lowered types required by the callers of the port's existing stubs.
+    bootstrap_log = LOG / "link-bootstrap.log"
+    run_logged(command, bootstrap_log)
+    diagnostics = bootstrap_log.read_text() if bootstrap_log.exists() else ""
+    types = {"i32": "int", "i64": "long long", "f32": "float", "f64": "double", "void": "void"}
+    hints = {}
+    for match in re.finditer(r"signature mismatch: (\w+)\n>>> defined as \(([^)]*)\) -> (\w+)", diagnostics):
+        hints.setdefault(match[1], (match[2], match[3]))
+    stubs = ['#include "port_host.h"']
+    for name in names:
+        parameters, result = hints.get(name, ("", "i32"))
+        args = ", ".join(f"{types[kind]} arg{index}" for index, kind in enumerate(parameters.split(", "))
+                         if kind) or "void"
+        action = "" if result == "void" else "return "
+        stubs.append(f'{types[result]} {name}({args}) {{ {action}port_stub("{name}"); }}')
+    write_if_changed(GEN / "stubs.c", "\n".join(stubs) + "\n")
+    stage_ir(("host", GEN / "stubs.c", GROUPS["host"][1], stamp))
+    if not run_logged([*command, "-Wl,--fatal-warnings"], LOG / "link.log"):
+        print((LOG / "link.log").read_text()[:6000])
+        return 1
+
+    wabt, wasmtime, sdl = (dependencies[name] for name in ("wabt", "wasmtime", "sdl3"))
+    wat = OUT / "guest.wat"
+    module = OUT / "guest.wasm"
+    aot = OUT / "guest.cwasm"
+    subprocess.run([wabt / "bin/wasm2wat", "--generate-names", unadapted, "-o", wat], check=True)
+    wat.write_text(rewrite_indirect_calls(wat.read_text()))
+    subprocess.run([wabt / "bin/wat2wasm", "--debug-names", wat, "-o", module], check=True)
+    # The CLI defaults to the copying collector; the C API defaults to DRC.
+    subprocess.run([wasmtime / "bin/wasmtime", "compile", "-C", "collector=drc", "-W", "exceptions=y",
+                    "-o", aot, module], check=True)
+    subprocess.run(["/usr/bin/clang", "-arch", "arm64", "-O2", "-Wall", "-Wextra", "-DGL_SILENCE_DEPRECATION",
+                    "-DSOAL_NATIVE_GL", "-I", "port/include", "-I", "port/host",
+                    "-I", wasmtime / "include", "-I", sdl / "include",
+                    "port/macos/main.c", "port/host/gfx_gl.c", "port/host/log.c", "-framework", "OpenGL",
+                    "-L", wasmtime / "lib", "-L", sdl / "lib", "-lwasmtime", "-lSDL3",
+                    f"-Wl,-rpath,{wasmtime / 'lib'}", f"-Wl,-rpath,{sdl / 'lib'}",
+                    f"-Wl,-sectcreate,__DATA_CONST,__soal_guest,{aot}", "-o", PROGRAM], check=True)
+    bundle = OUT / "Skies of Arcadia Legends.app" / "Contents"
+    executables = bundle / "MacOS"
+    executables.mkdir(parents=True, exist_ok=True)
+    # Keep a running app's mapped executable intact when building a new one.
+    with tempfile.TemporaryDirectory(dir=executables) as staging:
+        executable = Path(staging) / "soal"
+        shutil.copy2(PROGRAM, executable)
+        executable.replace(executables / "soal")
+    (bundle / "Info.plist").write_bytes(plistlib.dumps({
+        "CFBundleExecutable": "soal", "CFBundleIdentifier": "local.soal.port",
+        "CFBundleName": "Skies of Arcadia Legends", "CFBundlePackageType": "APPL",
+        "NSHighResolutionCapable": True,
+    }))
+    print("linked " + PROGRAM.relative_to(ROOT).as_posix())
+    return 0
 
 
 def link_program_linux(objects, data, functions, stamp):

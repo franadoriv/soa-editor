@@ -1,6 +1,7 @@
 //! The Models document of the editor: MLD files, records, models and motions, an orbit viewport drawn on
-//! the graphics card (`gpu.rs`; by `render.rs` on the CPU when there is none), motion playback, and the model's architecture: the object tree, an inspector for
-//! one object (transform, eval flags, motion record, vertex and polygon chunks) and the raw record.
+//! the graphics card (`gpu.rs`; by `render.rs` on the CPU when there is none), motion playback, and the model's
+//! architecture: the object tree (Hierarchy) and the Inspector of one object (transform, eval flags, motion
+//! record, vertex and polygon chunks) or, with none selected, of the model and its raw record.
 
 use crate::fbx_export;
 use crate::gpu;
@@ -8,17 +9,19 @@ use crate::ninja::njcm::{Poly, Tree};
 use crate::ninja::pose::{self, Mark, Tri};
 use crate::paths;
 use crate::render::{self, Camera, Options, NO_OBJECT};
+use crate::inspector;
 use crate::scene::{LoadedModel, ModelFile};
+use crate::theme;
 use eframe::egui::{self, Color32, RichText};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+/// What the Hierarchy lists: the file's records, models and motions, or the objects of the model shown.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Tab {
+    File,
     Objects,
-    Model,
-    Record,
 }
 
 /// Tree facts the panels need, computed once per model.
@@ -134,7 +137,7 @@ impl ModelsState {
             size: (0, 0),
             triangles: 0,
             error: None,
-            tab: Tab::Objects,
+            tab: Tab::File,
             selected: None,
             collapsed: HashSet::new(),
             scroll_to_selected: false,
@@ -384,13 +387,34 @@ impl ModelsState {
         self.open(path);
     }
 
-    /// The Outliner: the file's records, and the record's models and motions.
+    /// The Hierarchy: the file (its records, and the record's models and motions) or the objects of the
+    /// model shown.
     pub fn outliner_ui(&mut self, ui: &mut egui::Ui) {
+        if self.file.is_none() {
+            ui.label(RichText::new("No model file open: choose one in Library (Models).").color(Color32::GRAY));
+            return;
+        }
+        ui.horizontal(|ui| {
+            ui.selectable_value(&mut self.tab, Tab::File, "File");
+            ui.selectable_value(&mut self.tab, Tab::Objects, "Objects");
+        });
+        match self.tab {
+            Tab::File => self.file_outline(ui),
+            Tab::Objects => {
+                if let Some(n) = self.objects_outline(ui) {
+                    self.select_object(n);
+                }
+            }
+        }
+    }
+
+    /// The file's records, and the record's models and motions.
+    fn file_outline(&mut self, ui: &mut egui::Ui) {
         let mut pick_record = None;
         let mut pick_model = None;
         let mut pick_motion = None;
         let Some(file) = &self.file else {
-            ui.label(RichText::new("No model file open: choose one in Content (Models).").color(Color32::GRAY));
+            ui.label(RichText::new("No model file open: choose one in Library (Models).").color(Color32::GRAY));
             return;
         };
         crate::workspace::section(ui, &format!("Records of {}", self.file_name));
@@ -443,32 +467,22 @@ impl ModelsState {
         }
     }
 
-    /// The Details: the model's objects with the selected one's inspector, the model, the record.
+    /// The Inspector: the selected object of the model or, with none selected, the model itself.
     pub fn details_ui(&mut self, ui: &mut egui::Ui) {
-        let mut pick_object: Option<Option<usize>> = None;
-        ui.horizontal(|ui| {
-            ui.selectable_value(&mut self.tab, Tab::Objects, "Objects");
-            ui.selectable_value(&mut self.tab, Tab::Model, "Model");
-            ui.selectable_value(&mut self.tab, Tab::Record, "Record");
-        });
-        ui.separator();
-        if let Some(e) = &self.error {
-            ui.colored_label(Color32::from_rgb(255, 110, 110), e);
-            ui.separator();
-        }
-        match self.tab {
-            Tab::Objects => {
-                if self.loaded.is_some() {
-                    pick_object = self.objects_tab(ui);
-                } else {
-                    ui.label("Choose a model file, then a record and a model.");
-                }
+        let mut pick = None;
+        egui::ScrollArea::vertical().id_salt("model-inspector").auto_shrink(false).show(ui, |ui| {
+            if let Some(e) = &self.error {
+                ui.colored_label(theme::RED, e);
             }
-            Tab::Model => self.model_tab(ui),
-            Tab::Record => self.record_tab(ui),
-        }
-        if let Some(n) = pick_object {
-            self.select_object(n);
+            match (&self.loaded, &self.info, self.selected) {
+                (Some(model), Some(info), Some(n)) if n < model.tree.nodes.len() => {
+                    pick = inspector(ui, model, info, n, self.joints.get(n).copied().flatten(), self.drawn.get(n).copied());
+                }
+                _ => self.model_inspector(ui),
+            }
+        });
+        if let Some(n) = pick {
+            self.select_object(Some(n));
         }
     }
 
@@ -524,7 +538,7 @@ impl ModelsState {
             (Some(id), _) if self.gpu.is_some() && self.loaded.is_some() => egui::Image::new(egui::load::SizedTexture::new(id, avail)),
             (_, Some(tex)) if self.gpu.is_none() => egui::Image::new(tex),
             _ => {
-                ui.centered_and_justified(|ui| ui.label("Choose a record and a model in the Outliner."));
+                ui.centered_and_justified(|ui| ui.label("Choose a record and a model in the Hierarchy."));
                 return;
             }
         };
@@ -595,15 +609,18 @@ impl ModelsState {
         }
     }
 
-    /// The object tree and the inspector of the selected object. Returns a new selection.
-    fn objects_tab(&mut self, ui: &mut egui::Ui) -> Option<Option<usize>> {
-        let (Some(model), Some(info)) = (&self.loaded, &self.info) else { return None };
+    /// The object tree of the model shown. Returns a new selection.
+    fn objects_outline(&mut self, ui: &mut egui::Ui) -> Option<Option<usize>> {
+        let (Some(model), Some(info)) = (&self.loaded, &self.info) else {
+            ui.label(RichText::new("Choose a record and a model in File: its objects show here.").color(Color32::GRAY));
+            return None;
+        };
         let tree = &model.tree;
         let mut pick: Option<Option<usize>> = None;
         let mut toggle: Option<usize> = None;
         let mut fold_all: Option<bool> = None;
         ui.horizontal(|ui| {
-            ui.label("Highlight:");
+            ui.label(RichText::new("Highlight").small().color(theme::TEXT_DIM)).on_hover_text("what the picture marks for the selected object");
             if ui.radio_value(&mut self.opts.pick_drawn, false, "what it moves").changed()
                 | ui.radio_value(&mut self.opts.pick_drawn, true, "what it draws").changed()
             {
@@ -611,15 +628,12 @@ impl ModelsState {
             }
         });
         ui.horizontal(|ui| {
-            ui.label(format!("{} objects", tree.nodes.len()));
+            ui.label(RichText::new(format!("{} objects", tree.nodes.len())).small().color(theme::TEXT_DIM));
             if ui.small_button("Expand all").clicked() {
                 fold_all = Some(false);
             }
             if ui.small_button("Collapse all").clicked() {
                 fold_all = Some(true);
-            }
-            if self.selected.is_some() && ui.small_button("Clear selection").clicked() {
-                pick = Some(None);
             }
         });
 
@@ -632,7 +646,7 @@ impl ModelsState {
         }
         let row_h = ui.text_style_height(&egui::TextStyle::Monospace);
         let step = row_h + ui.spacing().item_spacing.y;
-        let mut area = egui::ScrollArea::vertical().id_salt("object-tree").max_height(ui.available_height() * 0.45).auto_shrink([false, true]);
+        let mut area = egui::ScrollArea::both().id_salt("object-tree").auto_shrink(false);
         if self.scroll_to_selected {
             self.scroll_to_selected = false;
             if let Some(r) = self.selected.and_then(|s| rows.iter().position(|&x| x == s)) {
@@ -663,7 +677,7 @@ impl ModelsState {
                     } else if node.model.is_some() {
                         rt = rt.color(Color32::from_rgb(170, 220, 255));
                     }
-                    if ui.selectable_label(self.selected == Some(n), rt).clicked() {
+                    if ui.selectable_label(self.selected == Some(n), rt).on_hover_text("click again to clear the selection").clicked() {
                         pick = Some(if self.selected == Some(n) { None } else { Some(n) });
                     }
                 });
@@ -679,104 +693,99 @@ impl ModelsState {
             Some(false) => self.collapsed.clear(),
             None => {}
         }
-        ui.separator();
-        egui::ScrollArea::vertical().id_salt("object-inspector").auto_shrink(false).show(ui, |ui| match self.selected {
-            Some(n) if n < tree.nodes.len() => {
-                if let Some(p) = inspector(ui, model, info, n, self.joints.get(n).copied().flatten(), self.drawn.get(n).copied()) {
-                    pick = Some(Some(p));
-                }
-            }
-            _ => {
-                ui.label("Select an object in the tree, or click the model.");
-            }
-        });
         pick
     }
 
-    fn model_tab(&self, ui: &mut egui::Ui) {
-        let Some(m) = &self.loaded else {
-            ui.label("Choose a model file, then a record and a model.");
-            return;
-        };
-        egui::Grid::new("model-facts").num_columns(2).striped(true).show(ui, |ui| {
-            let mut row = |k: &str, v: String| {
-                ui.label(k);
-                ui.label(v);
-                ui.end_row();
-            };
-            row("File", self.file_name.clone());
-            row("Record / model", format!("{} / {}", self.record, self.model.unwrap_or(0)));
-            row("Block", format!("0x{:x}, 0x{:x} bytes", m.block.offset, m.block.size));
-            row("NJCM", format!("0x{:x}", m.block.njcm));
-            row("Objects", m.tree.nodes.len().to_string());
-            row("Models with geometry", m.tree.models.len().to_string());
-            row("Triangles", self.triangles.to_string());
-            row("Motion records", pose::motion_records(&m.tree).to_string());
-        });
-        ui.separator();
-        ui.label(RichText::new("Textures (NJTL)").strong());
-        egui::ScrollArea::vertical().id_salt("tex-list").show(ui, |ui| {
-            for (i, name) in m.block.textures.iter().enumerate() {
-                let found = m.textures.get(i).and_then(|t| t.as_ref());
-                let text = match found {
-                    Some(t) => format!("{i}: {name}  {}x{}", t.width, t.height),
-                    None => format!("{i}: {name}  (not in this file)"),
-                };
-                ui.label(text);
-            }
-        });
-    }
-
-    /// The selected record's 0x68 bytes, word by word, with what each field is known to be.
-    fn record_tab(&self, ui: &mut egui::Ui) {
+    /// The Inspector with no object selected: the model shown (or the record, when it has none), its
+    /// textures and, folded, where it is in the file and the record's raw words.
+    fn model_inspector(&self, ui: &mut egui::Ui) {
         let Some(file) = &self.file else {
-            ui.label("Choose a model file.");
-            return;
+            return inspector::empty(ui, "Choose a model file in the Library.");
         };
         let Some(rec) = file.mld.records.get(self.record) else { return };
-        let Some(bytes) = file.data.get(rec.offset..rec.offset + 0x68) else {
-            ui.label("The record runs past the file.");
-            return;
-        };
-        let word = |o: usize| u32::from_be_bytes([bytes[o], bytes[o + 1], bytes[o + 2], bytes[o + 3]]);
-        ui.label(format!("Record #{} at 0x{:x}: {}", rec.index, rec.offset, rec.name));
-        ui.label(RichText::new("Layout from docs/formats.md (MLD and NMLD); fields marked unknown are not decoded.").weak());
-        ui.separator();
-        egui::ScrollArea::vertical().id_salt("record-fields").show(ui, |ui| {
-            egui::Grid::new("record-grid").num_columns(3).striped(true).show(ui, |ui| {
-                let mut o = 0;
-                while o < 0x68 {
-                    if o == 0x24 {
-                        ui.label(RichText::new("+0x24").monospace());
-                        ui.label(RichText::new("32 bytes").monospace());
-                        ui.label(format!("name \"{}\"", rec.name));
-                        ui.end_row();
-                        o = 0x44;
-                        continue;
+        let name = self.file_name.rsplit('/').next().unwrap_or(&self.file_name);
+        match &self.loaded {
+            Some(m) => {
+                inspector::header(ui, "📦", &rec.name, &format!("model {}", self.model.unwrap_or(0)), name, theme::TEXT_DIM);
+                inspector::component(ui, "model", "📦", "Model", true, |ui| {
+                    inspector::info(ui, "Objects", &m.tree.nodes.len().to_string());
+                    inspector::info(ui, "With geometry", &m.tree.models.len().to_string());
+                    inspector::info(ui, "Triangles", &self.triangles.to_string());
+                    inspector::info(ui, "Motion records", &pose::motion_records(&m.tree).to_string());
+                });
+                inspector::component(ui, "textures", "🖼", &format!("Textures ({})", m.block.textures.len()), true, |ui| {
+                    if m.block.textures.is_empty() {
+                        inspector::hint(ui, "The model names no texture.");
                     }
-                    let w = word(o);
-                    let what = match o {
-                        0x00 | 0x04 => "number, meaning unknown".to_string(),
-                        0x14 => format!("model list ({} entries)", rec.models.len()),
-                        0x18 => "secondary list, owner unknown".to_string(),
-                        0x1C => format!("motion list ({} entries)", rec.motions.len()),
-                        0x08 | 0x0C | 0x10 | 0x20 => "file offset, target unknown".to_string(),
-                        _ => {
-                            let f = f32::from_bits(w);
-                            if w != 0 && f.is_finite() && (1e-4..1e7).contains(&f.abs()) {
-                                format!("unknown (as a float: {f})")
-                            } else {
-                                "unknown".to_string()
-                            }
-                        }
-                    };
-                    ui.label(RichText::new(format!("+0x{o:02x}")).monospace());
-                    ui.label(RichText::new(format!("{w:08x}")).monospace());
-                    ui.label(what);
-                    ui.end_row();
-                    o += 4;
+                    for (i, name) in m.block.textures.iter().enumerate() {
+                        let size = match m.textures.get(i).and_then(|t| t.as_ref()) {
+                            Some(t) => format!("{}×{}", t.width, t.height),
+                            None => "not in this file".to_string(),
+                        };
+                        inspector::info(ui, &format!("{i}  {name}"), &size);
+                    }
+                });
+                inspector::component(ui, "model-details", "ℹ", "Details", false, |ui| {
+                    inspector::info(ui, "File", &self.file_name);
+                    inspector::info(ui, "Record", &format!("#{} at 0x{:x}", rec.index, rec.offset));
+                    inspector::info(ui, "Block", &format!("0x{:x}, 0x{:x} bytes", m.block.offset, m.block.size));
+                    inspector::info(ui, "NJCM", &format!("0x{:x}", m.block.njcm));
+                });
+            }
+            None => {
+                inspector::header(ui, "📦", &rec.name, "record", name, theme::TEXT_DIM);
+                inspector::hint(ui, "No model shown: choose a model of this record in the Hierarchy.");
+            }
+        }
+        self.record_component(ui, file);
+        if self.loaded.is_some() {
+            ui.add_space(6.0);
+            inspector::hint(ui, "Click the model, or an object in the Hierarchy (Objects), to inspect it.");
+        }
+    }
+
+    /// The selected record's 0x68 bytes, word by word, with what each field is known to be; folded.
+    fn record_component(&self, ui: &mut egui::Ui, file: &ModelFile) {
+        let Some(rec) = file.mld.records.get(self.record) else { return };
+        inspector::component(ui, "raw-record", "", "Raw record", false, |ui| {
+            let Some(bytes) = file.data.get(rec.offset..rec.offset + 0x68) else {
+                ui.label("The record runs past the file.");
+                return;
+            };
+            let word = |o: usize| u32::from_be_bytes([bytes[o], bytes[o + 1], bytes[o + 2], bytes[o + 3]]);
+            inspector::hint(ui, "Layout from docs/formats.md (MLD and NMLD); fields marked unknown are not decoded.");
+            let line = |ui: &mut egui::Ui, at: String, what: String| {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(at).monospace());
+                    ui.add(egui::Label::new(RichText::new(&what).color(theme::TEXT_DIM)).truncate()).on_hover_text(&what);
+                });
+            };
+            let mut o = 0;
+            while o < 0x68 {
+                if o == 0x24 {
+                    line(ui, "+0x24  32 bytes".to_string(), format!("name \"{}\"", rec.name));
+                    o = 0x44;
+                    continue;
                 }
-            });
+                let w = word(o);
+                let what = match o {
+                    0x00 | 0x04 => "number, meaning unknown".to_string(),
+                    0x14 => format!("model list ({} entries)", rec.models.len()),
+                    0x18 => "secondary list, owner unknown".to_string(),
+                    0x1C => format!("motion list ({} entries)", rec.motions.len()),
+                    0x08 | 0x0C | 0x10 | 0x20 => "file offset, target unknown".to_string(),
+                    _ => {
+                        let f = f32::from_bits(w);
+                        if w != 0 && f.is_finite() && (1e-4..1e7).contains(&f.abs()) {
+                            format!("unknown (as a float: {f})")
+                        } else {
+                            "unknown".to_string()
+                        }
+                    }
+                };
+                line(ui, format!("+0x{o:02x}  {w:08x}"), what);
+                o += 4;
+            }
         });
     }
 }
@@ -802,183 +811,176 @@ const FLAGS: [(u32, &str); 8] = [
     (0x400, "quaternion rotation"),
 ];
 
-/// One object's facts. Returns an object to select when a link is clicked.
+/// The Inspector of one object of the model, as components: where it is in the tree, its transform, its
+/// model and, folded, its eval flags and its vertex and polygon chunks. Returns an object to select when
+/// a link is clicked.
 fn inspector(ui: &mut egui::Ui, model: &LoadedModel, info: &TreeInfo, n: usize, joint: Option<[f32; 3]>, drawn: Option<u32>) -> Option<usize> {
     let tree = &model.tree;
     let node = &tree.nodes[n];
     let mut go = None;
-    ui.heading(format!("Object #{n}"));
-    ui.horizontal(|ui| {
-        ui.label("parent");
-        match info.parents[n] {
-            Some(p) => {
-                if ui.link(format!("#{p}")).clicked() {
-                    go = Some(p);
+    let kind = node.model.map_or_else(|| "no model".to_string(), |m| format!("model {m}"));
+    let below = info.end[n] - n - 1;
+    let note = format!("Depth {} · {below} object{} below", info.depth[n], if below == 1 { "" } else { "s" });
+    inspector::header(ui, if node.model.is_some() { "📦" } else { "⬚" }, &format!("Object #{n}"), &kind, &note, theme::TEXT_DIM);
+    inspector::component(ui, "node-tree", "🔗", "Object", true, |ui| {
+        let mut link = |ui: &mut egui::Ui, label: &str, to: Option<usize>, none: &str| {
+            inspector::row(ui, label, false, |ui| match to {
+                Some(p) => {
+                    if ui.link(format!("#{p}")).clicked() {
+                        go = Some(p);
+                    }
                 }
-            }
-            None => {
-                ui.label("none (top level)");
-            }
+                None => {
+                    ui.label(RichText::new(none).color(theme::TEXT_DIM));
+                }
+            });
+        };
+        link(ui, "Parent", info.parents[n], "none (top level)");
+        if node.child.is_some() {
+            link(ui, "First child", node.child, "");
         }
-        if let Some(c) = node.child {
-            ui.label("· first child");
-            if ui.link(format!("#{c}")).clicked() {
-                go = Some(c);
-            }
+        if node.sibling.is_some() {
+            link(ui, "Next sibling", node.sibling, "");
         }
-        if let Some(s) = node.sibling {
-            ui.label("· next sibling");
-            if ui.link(format!("#{s}")).clicked() {
-                go = Some(s);
-            }
-        }
+        inspector::info(ui, "Motion record", &match info.record[n] {
+            Some(r) => r.to_string(),
+            None => "none (flag 0x40): keeps its own transform".to_string(),
+        });
     });
-    ui.label(format!("depth {} · {} objects below", info.depth[n], info.end[n] - n - 1));
-
-    ui.separator();
-    ui.label(RichText::new(format!("Eval flags 0x{:x}", node.flags)).strong());
-    for (bit, text) in FLAGS {
-        if node.flags & bit != 0 {
-            ui.label(format!("  0x{bit:x}  {text}"));
-        }
-    }
-    let other = node.flags & !FLAGS.iter().fold(0, |a, (b, _)| a | b);
-    if other != 0 {
-        ui.label(format!("  0x{other:x}  not used by the walks"));
-    }
-    match info.record[n] {
-        Some(r) => ui.label(format!("Motion record {r}")),
-        None => ui.label("No motion record (flag 0x40): keeps its own transform"),
-    };
-
-    ui.separator();
-    ui.label(RichText::new("Transform").strong());
-    egui::Grid::new("transform").num_columns(2).show(ui, |ui| {
-        ui.label("position");
-        ui.label(vec3(node.pos));
-        ui.end_row();
+    inspector::component(ui, "node-transform", "📐", "Transform", true, |ui| {
+        inspector::info(ui, "Position", &vec3(node.pos));
         if node.flags & 0x400 != 0 {
             let q = node.quat;
-            ui.label("quaternion");
-            ui.label(format!("{:.4}, {:.4}, {:.4}, {:.4}", q[0], q[1], q[2], q[3]));
+            inspector::info(ui, "Quaternion", &format!("{:.4}, {:.4}, {:.4}, {:.4}", q[0], q[1], q[2], q[3]));
         } else {
             let deg = node.ang.map(|a| a as f32 * 360.0 / 65536.0);
-            ui.label(if node.flags & 0x20 != 0 { "angles (ZXY)" } else { "angles (XYZ)" });
-            ui.label(format!("{:.2}°, {:.2}°, {:.2}°", deg[0], deg[1], deg[2]))
-                .on_hover_text(format!("raw 0x{:x}, 0x{:x}, 0x{:x} (0x10000 per turn)", node.ang[0], node.ang[1], node.ang[2]));
+            let label = if node.flags & 0x20 != 0 { "Rotation (ZXY)" } else { "Rotation (XYZ)" };
+            inspector::row(ui, label, false, |ui| {
+                ui.label(RichText::new(format!("{:.2}°, {:.2}°, {:.2}°", deg[0], deg[1], deg[2])).color(theme::TEXT_DIM))
+                    .on_hover_text(format!("raw 0x{:x}, 0x{:x}, 0x{:x} (0x10000 per turn)", node.ang[0], node.ang[1], node.ang[2]));
+            });
         }
-        ui.end_row();
-        ui.label("scale");
-        ui.label(vec3(node.scl));
-        ui.end_row();
-        ui.label("origin now");
-        ui.label(match joint {
+        inspector::info(ui, "Scale", &vec3(node.scl));
+        inspector::info(ui, "Origin now", &match joint {
             Some(j) => vec3(j),
             None => "not reached by the walk".to_string(),
         });
-        ui.end_row();
     });
-
-    ui.separator();
     let Some(mi) = node.model else {
-        ui.label("No model: this object only transforms its children.");
+        flags_component(ui, node.flags);
+        ui.add_space(6.0);
+        inspector::hint(ui, "No model: this object only transforms its children.");
         return go;
     };
     let m = &tree.models[mi];
-    ui.label(RichText::new(format!("Model {mi}")).strong());
-    if info.users[mi] > 1 {
-        ui.label(format!("shared by {} objects", info.users[mi]));
-    }
-    ui.label(format!("bounding sphere: centre {}, radius {:.3}", vec3(m.center), m.radius));
-    if let Some(d) = drawn {
-        ui.label(format!("{d} triangles drawn by this object in the current pose"));
-    }
-
-    ui.add_space(4.0);
-    ui.label(RichText::new(format!("Vertex chunks ({})", m.vertex.len())).strong());
-    if m.vertex.is_empty() {
-        ui.label("  none: the polygon chunks use vertices other objects wrote");
-    }
-    for c in &m.vertex {
-        let count = c.verts.len();
-        let text = if c.kind == 0x2C || c.kind == 0x25 {
-            let nfs: Vec<u32> = c.verts.iter().filter_map(|v| v.nf).collect();
-            let (lo, hi) = (nfs.iter().map(|f| f & 0xFFFF).min().unwrap_or(0), nfs.iter().map(|f| f & 0xFFFF).max().unwrap_or(0));
-            let wmin = nfs.iter().map(|f| f >> 16).min().unwrap_or(0) as f32 / 255.0;
-            let wmax = nfs.iter().map(|f| f >> 16).max().unwrap_or(0) as f32 / 255.0;
-            format!(
-                "0x{:02x} weighted · {} · {count} vertices · entries {}+{lo}..{} · weights {wmin:.2}–{wmax:.2}",
-                c.kind,
-                if c.flags == 0 { "overwrite" } else { "add" },
-                c.index,
-                c.index as u32 + hi
-            )
-        } else {
-            let what = match c.kind {
-                0x22 => "position",
-                0x23 => "position, colour",
-                0x29 => "position, normal",
-                0x2A => "position, normal, colour",
-                _ => "vertices",
+    inspector::component(ui, "node-model", "📦", &format!("Model {mi}"), true, |ui| {
+        if info.users[mi] > 1 {
+            inspector::info(ui, "Shared by", &format!("{} objects", info.users[mi]));
+        }
+        inspector::info(ui, "Sphere centre", &vec3(m.center));
+        inspector::info(ui, "Sphere radius", &format!("{:.3}", m.radius));
+        if let Some(d) = drawn {
+            inspector::info(ui, "Triangles drawn", &format!("{d} in the current pose"));
+        }
+    });
+    flags_component(ui, node.flags);
+    let mono = |ui: &mut egui::Ui, text: String| {
+        ui.add(egui::Label::new(RichText::new(text).monospace()).wrap());
+    };
+    inspector::component(ui, "node-vertex", "", &format!("Vertex chunks ({})", m.vertex.len()), false, |ui| {
+        if m.vertex.is_empty() {
+            inspector::hint(ui, "None: the polygon chunks use vertices other objects wrote.");
+        }
+        for c in &m.vertex {
+            let count = c.verts.len();
+            let text = if c.kind == 0x2C || c.kind == 0x25 {
+                let nfs: Vec<u32> = c.verts.iter().filter_map(|v| v.nf).collect();
+                let (lo, hi) = (nfs.iter().map(|f| f & 0xFFFF).min().unwrap_or(0), nfs.iter().map(|f| f & 0xFFFF).max().unwrap_or(0));
+                let wmin = nfs.iter().map(|f| f >> 16).min().unwrap_or(0) as f32 / 255.0;
+                let wmax = nfs.iter().map(|f| f >> 16).max().unwrap_or(0) as f32 / 255.0;
+                format!(
+                    "0x{:02x} weighted · {} · {count} vertices · entries {}+{lo}..{} · weights {wmin:.2}–{wmax:.2}",
+                    c.kind,
+                    if c.flags == 0 { "overwrite" } else { "add" },
+                    c.index,
+                    c.index as u32 + hi
+                )
+            } else {
+                let what = match c.kind {
+                    0x22 => "position",
+                    0x23 => "position, colour",
+                    0x29 => "position, normal",
+                    0x2A => "position, normal, colour",
+                    _ => "vertices",
+                };
+                format!("0x{:02x} {what} · {count} vertices · entries {}..{}", c.kind, c.index, c.index as usize + count.saturating_sub(1))
             };
-            format!("0x{:02x} {what} · {count} vertices · entries {}..{}", c.kind, c.index, c.index as usize + count.saturating_sub(1))
-        };
-        ui.label(RichText::new(format!("  {text}")).monospace());
-    }
-
-    ui.add_space(4.0);
-    ui.label(RichText::new(format!("Polygon chunks ({})", m.poly.len())).strong());
-    for p in &m.poly {
-        match p {
-            Poly::Blend(c) => {
-                ui.label(RichText::new(format!("  blend mode 0x{:02x}", c >> 8)).monospace());
-            }
-            Poly::CacheStore(id) => {
-                ui.label(RichText::new(format!("  store the rest of the list as {id} (not drawn now)")).monospace());
-            }
-            Poly::CacheDraw(id) => {
-                ui.label(RichText::new(format!("  draw stored list {id}")).monospace());
-            }
-            Poly::Tiny { attr, tex } => {
-                let id = (tex & 0x1FFF) as usize;
-                let name = model.block.textures.get(id).map(String::as_str).unwrap_or("?");
-                let size = model.textures.get(id).and_then(|t| t.as_ref()).map(|t| format!(" {}x{}", t.width, t.height)).unwrap_or_default();
-                let mut wrap = Vec::new();
-                for (bit, w) in [(0x2000, "clamp S"), (0x8000, "mirror S"), (0x1000, "clamp T"), (0x4000, "mirror T")] {
-                    if attr & bit != 0 {
-                        wrap.push(w);
-                    }
-                }
-                let wrap = if wrap.is_empty() { String::new() } else { format!(" · {}", wrap.join(", ")) };
-                ui.label(RichText::new(format!("  texture {id} {name}{size}{wrap} · attr 0x{attr:04x}")).monospace());
-            }
-            Poly::Material { attr, diffuse, ambient, specular } => {
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new(format!("  material 0x{:02x}", attr & 0xFF)).monospace());
-                    for (label, c) in [("diffuse", diffuse), ("ambient", ambient), ("specular", specular)] {
-                        if let Some(c) = c {
-                            ui.label(RichText::new(format!("{label} #{:02x}{:02x}{:02x}{:02x}", c[0], c[1], c[2], c[3])).monospace());
-                            color_chip(ui, *c);
+            mono(ui, text);
+        }
+    });
+    inspector::component(ui, "node-poly", "", &format!("Polygon chunks ({})", m.poly.len()), false, |ui| {
+        for p in &m.poly {
+            match p {
+                Poly::Blend(c) => mono(ui, format!("blend mode 0x{:02x}", c >> 8)),
+                Poly::CacheStore(id) => mono(ui, format!("store the rest of the list as {id} (not drawn now)")),
+                Poly::CacheDraw(id) => mono(ui, format!("draw stored list {id}")),
+                Poly::Tiny { attr, tex } => {
+                    let id = (tex & 0x1FFF) as usize;
+                    let name = model.block.textures.get(id).map(String::as_str).unwrap_or("?");
+                    let size = model.textures.get(id).and_then(|t| t.as_ref()).map(|t| format!(" {}x{}", t.width, t.height)).unwrap_or_default();
+                    let mut wrap = Vec::new();
+                    for (bit, w) in [(0x2000, "clamp S"), (0x8000, "mirror S"), (0x1000, "clamp T"), (0x4000, "mirror T")] {
+                        if attr & bit != 0 {
+                            wrap.push(w);
                         }
                     }
-                });
-            }
-            Poly::Strip { kind, flags, strips } => {
-                let tris: usize = strips.iter().map(|s| s.verts.len().saturating_sub(2)).sum();
-                let uv = match kind {
-                    0x40 => "no UV",
-                    0x41 => "UV/256",
-                    _ => "UV/1024",
-                };
-                let alpha = if flags & 8 != 0 { " · use alpha" } else { "" };
-                ui.label(RichText::new(format!("  strips 0x{kind:02x} ({uv}) · {} strips · {tris} triangles · flags 0x{flags:02x}{alpha}", strips.len())).monospace());
-            }
-            Poly::OtherStrip(kind) => {
-                ui.label(RichText::new(format!("  strips 0x{kind:02x} (not drawn by this viewer)")).monospace());
+                    let wrap = if wrap.is_empty() { String::new() } else { format!(" · {}", wrap.join(", ")) };
+                    mono(ui, format!("texture {id} {name}{size}{wrap} · attr 0x{attr:04x}"));
+                }
+                Poly::Material { attr, diffuse, ambient, specular } => {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(RichText::new(format!("material 0x{:02x}", attr & 0xFF)).monospace());
+                        for (label, c) in [("diffuse", diffuse), ("ambient", ambient), ("specular", specular)] {
+                            if let Some(c) = c {
+                                ui.label(RichText::new(format!("{label} #{:02x}{:02x}{:02x}{:02x}", c[0], c[1], c[2], c[3])).monospace());
+                                color_chip(ui, *c);
+                            }
+                        }
+                    });
+                }
+                Poly::Strip { kind, flags, strips } => {
+                    let tris: usize = strips.iter().map(|s| s.verts.len().saturating_sub(2)).sum();
+                    let uv = match kind {
+                        0x40 => "no UV",
+                        0x41 => "UV/256",
+                        _ => "UV/1024",
+                    };
+                    let alpha = if flags & 8 != 0 { " · use alpha" } else { "" };
+                    mono(ui, format!("strips 0x{kind:02x} ({uv}) · {} strips · {tris} triangles · flags 0x{flags:02x}{alpha}", strips.len()));
+                }
+                Poly::OtherStrip(kind) => mono(ui, format!("strips 0x{kind:02x} (not drawn by this viewer)")),
             }
         }
-    }
+    });
     go
+}
+
+/// An object's eval flags, folded: each bit set and what the walks do with it.
+fn flags_component(ui: &mut egui::Ui, flags: u32) {
+    inspector::component(ui, "node-flags", "🚩", &format!("Eval flags 0x{flags:x}"), false, |ui| {
+        if flags == 0 {
+            inspector::hint(ui, "None set.");
+        }
+        for (bit, text) in FLAGS {
+            if flags & bit != 0 {
+                inspector::info(ui, &format!("0x{bit:x}"), text);
+            }
+        }
+        let other = flags & !FLAGS.iter().fold(0, |a, (b, _)| a | b);
+        if other != 0 {
+            inspector::info(ui, &format!("0x{other:x}"), "not used by the walks");
+        }
+    });
 }
 
 #[cfg(test)]

@@ -1,13 +1,14 @@
-//! The Lua tab of the Scripts mode: a script's source with line numbers and colours, saved and compiled
+//! The text of the Script workspace: a script's source with line numbers and colours, saved and compiled
 //! into the project (`project.rs`).
 
 use crate::app::color;
 use crate::project::Origin;
 use crate::script_help::{self, Item};
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use crate::sct::view::Style;
 use eframe::egui::{self, text::LayoutJob, Color32, FontId, RichText, TextFormat};
 use std::hash::{Hash, Hasher};
+use std::sync::Arc;
 
 const KEYWORDS: [&str; 10] = ["if", "then", "else", "end", "goto", "not", "and", "or", "function", "elseif"];
 const FORMS: [&str; 13] =
@@ -18,10 +19,12 @@ const LITERALS: [&str; 7] = ["fx", "band", "bor", "default", "default2", "defaul
 /// Lua source in colours, by a small lexer for the forms the text uses.
 pub fn highlight(text: &str, font: FontId) -> LayoutJob {
     let mut job = LayoutJob::default();
+    tokens(text, |token, style| job.append(token, 0.0, TextFormat::simple(font.clone(), color(style))));
+    job
+}
+
+pub(crate) fn tokens(text: &str, mut visit: impl FnMut(&str, Style)) {
     let b = text.as_bytes();
-    let add = |job: &mut LayoutJob, s: &str, style: Style| {
-        job.append(s, 0.0, TextFormat::simple(font.clone(), color(style)));
-    };
     let long_close = |i: usize| -> Option<usize> {
         // `[`, `=`…, `[` at i: the end of the long bracket, or the end of the text
         let level = b[i + 1..].iter().take_while(|&&c| c == b'=').count();
@@ -90,9 +93,123 @@ pub fn highlight(text: &str, font: FontId) -> LayoutJob {
         while !text.is_char_boundary(i) {
             i += 1;
         }
-        add(&mut job, &text[start..i], style);
+        visit(&text[start..i], style);
     }
-    job
+}
+
+/// Inclusive source line ranges (zero based). Generated jump targets belong to their enclosing event.
+pub fn fold_ranges(text: &str) -> BTreeMap<usize, usize> {
+    let mut ranges = BTreeMap::new();
+    let mut blocks = Vec::new();
+    let mut delimiters = Vec::new();
+    let mut section = None;
+    let mut line: usize = 0;
+    let mut add = |start: usize, end: usize| {
+        if start < end {
+            let last = ranges.entry(start).or_insert(end);
+            *last = end.max(*last);
+        }
+    };
+    tokens(text, |token, style| {
+        let last = line + token.bytes().filter(|&c| c == b'\n').count();
+        if matches!(style, Style::Text | Style::Dim) {
+            add(line, last);
+        } else if style == Style::Plain {
+            for byte in token.bytes() {
+                match byte {
+                    b'(' | b'{' => delimiters.push(line),
+                    b')' | b'}' => {
+                        if let Some(start) = delimiters.pop() { add(start, line); }
+                    }
+                    b'\n' => line += 1,
+                    _ => {}
+                }
+            }
+        } else if style == Style::Label && blocks.is_empty()
+            && let Some(name) = token.strip_prefix("::").and_then(|s| s.strip_suffix("::"))
+            && !name.strip_prefix('_').is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+        {
+            if let Some(start) = section.replace(line) { add(start, line.saturating_sub(1)); }
+        } else {
+            match token {
+                "if" | "function" | "do" | "repeat" => blocks.push(line),
+                "end" | "until" => { if let Some(start) = blocks.pop() { add(start, line); } }
+                _ => {}
+            }
+        }
+        line = last;
+    });
+    if let Some(start) = section { add(start, text.lines().count().saturating_sub(1)); }
+    ranges
+}
+
+#[derive(Default)]
+struct Folds {
+    source: String,
+    ranges: BTreeMap<usize, usize>,
+    closed: BTreeSet<usize>,
+}
+
+impl Folds {
+    fn sync(&mut self, source: &str) {
+        if self.source == source { return; }
+        let ranges = fold_ranges(source);
+        if !self.closed.is_empty() {
+            // Anchor untouched headers across insertions/deletions above or below them.
+            let old: Vec<_> = self.source.split('\n').collect();
+            let new: Vec<_> = source.split('\n').collect();
+            let front = old.iter().zip(&new).take_while(|(a,b)| a == b).count();
+            let back = old[front..].iter().rev().zip(new[front..].iter().rev()).take_while(|(a,b)| a == b).count();
+            self.closed = self.closed.iter().filter_map(|&line| {
+                if line < front { Some(line) }
+                else if line >= old.len() - back { Some(new.len() - (old.len() - line)) }
+                else { None }
+            }).filter(|line| ranges.contains_key(line)).collect();
+        }
+        self.source = source.to_owned();
+        self.ranges = ranges;
+    }
+
+    fn reveal(&mut self, line: usize) {
+        self.closed.retain(|start| !(*start < line && line <= self.ranges[start]));
+    }
+
+    fn hidden(&self, lines: usize) -> Vec<bool> {
+        let mut hidden = vec![false; lines];
+        for &start in &self.closed {
+            if !hidden[start] { hidden[start+1..=self.ranges[&start]].fill(true); }
+        }
+        hidden
+    }
+}
+
+struct FoldedLayout {
+    original: Arc<egui::Galley>,
+    hidden: Vec<bool>,
+    visible: Arc<egui::Galley>,
+}
+
+// Keep every original character in the TextEdit, including for selection, undo and saving.
+// Only collapse the height and the painted glyphs of hidden rows.
+fn fold_layout(mut galley: Arc<egui::Galley>, hidden: &[bool]) -> Arc<egui::Galley> {
+    let layout = Arc::make_mut(&mut galley);
+    let mut removed = 0.;
+    layout.mesh_bounds = egui::Rect::NOTHING;
+    for (i, row) in layout.rows.iter_mut().enumerate() {
+        row.pos.y -= removed;
+        if hidden.get(i) == Some(&true) {
+            removed += row.size.y;
+            let data = Arc::make_mut(&mut row.row);
+            layout.num_vertices -= data.visuals.mesh.vertices.len();
+            layout.num_indices -= data.visuals.mesh.indices.len();
+            data.size.y = 0.;
+            data.visuals = Default::default();
+        } else {
+            layout.mesh_bounds = layout.mesh_bounds.union(row.visuals.mesh_bounds.translate(row.pos.to_vec2()));
+        }
+    }
+    layout.rect.max.y -= removed;
+    galley
 }
 
 pub enum Action {
@@ -147,7 +264,8 @@ pub struct LuaEditor {
     /// For a new scene: the scene whose map it uses, or what is missing.
     pub scene_map: Option<Result<String, String>>,
     cache: Option<(u64, LayoutJob)>,
-    gutter: (usize, String),
+    folds: Folds,
+    folded_layout: Option<FoldedLayout>,
     popup: Option<Popup>,
     /// Escape closed the list for this word (its start and text); it stays closed until the word changes.
     dismissed: Option<(usize, String)>,
@@ -184,7 +302,8 @@ impl LuaEditor {
             goto_line: None,
             scene_map: None,
             cache: None,
-            gutter: (0, String::new()),
+            folds: Folds::default(),
+            folded_layout: None,
             popup: None,
             dismissed: None,
             exec_map: None,
@@ -299,7 +418,7 @@ impl LuaEditor {
         });
     }
 
-    /// The Lua tab. `trace`: what the scene's script ran in the PC port; `port`: `None` while the port runs,
+    /// The script's text with its bar. `trace`: what the scene's script ran in the PC port; `port`: `None` while the port runs,
     /// else how its last run ended (it closed, it crashed).
     pub fn ui(&mut self, ui: &mut egui::Ui, trace: Option<&crate::play::Trace>, port: Option<&str>) -> Action {
         let (mut action, exec) = self.header(ui, trace, port);
@@ -307,7 +426,7 @@ impl LuaEditor {
         action
     }
 
-    /// The Lua tab above its text: the script's name and origin, Save and compile, the outcome of the last
+    /// The bar above the script's text: the script's name and origin, Save and compile, the outcome of the last
     /// save, and what the running scene ran (`port`: None while the port runs, else how its last run ended).
     /// Also the lines to colour, which the text below shows.
     pub fn header(&mut self, ui: &mut egui::Ui, trace: Option<&crate::play::Trace>, port: Option<&str>) -> (Action, Option<Result<Exec, String>>) {
@@ -408,7 +527,8 @@ impl LuaEditor {
     /// The text: the editor's own, with line numbers, colours, completion, Ctrl+F and the lines that ran.
     fn text_ui(&mut self, ui: &mut egui::Ui, action: &mut Action, exec: Option<Result<Exec, String>>) {
         // Ctrl+F
-        let matches = self.find.as_ref().map(|f| self.matches(&f.query)).unwrap_or_default();
+        let mut matches = self.find.as_ref().map(|f| self.matches(&f.query)).unwrap_or_default();
+        let mut changed_find = false;
         let mut close_find = false;
         if let Some(f) = &mut self.find {
             let mut step: i64 = 0;
@@ -422,9 +542,7 @@ impl LuaEditor {
                 if field.changed() {
                     f.index = 0;
                     step = 0;
-                    if !matches.is_empty() {
-                        self.reveal = Some(matches[0]);
-                    }
+                    changed_find = true;
                 }
                 if field.lost_focus() {
                     let (enter, shift, escape) = ui.input(|i| (i.key_pressed(egui::Key::Enter), i.modifiers.shift, i.key_pressed(egui::Key::Escape)));
@@ -459,6 +577,10 @@ impl LuaEditor {
                 self.reveal = Some(matches[f.index]);
             }
         }
+        if changed_find && let Some(find) = &self.find {
+            matches = self.matches(&find.query);
+            self.reveal = matches.first().copied();
+        }
         if close_find {
             self.find = None;
         }
@@ -477,19 +599,26 @@ impl LuaEditor {
         let font = egui::TextStyle::Monospace.resolve(ui.style());
         let row_h = ui.fonts_mut(|f| f.row_height(&font));
         let lines = self.text.matches('\n').count() + 1;
-        if self.gutter.0 != lines {
-            self.gutter = (lines, (1..=lines).map(|n| format!("{n:>5} ")).collect::<Vec<_>>().join("\n"));
-        }
+        self.folds.sync(&self.text);
         let id = ui.make_persistent_id(("lua-source", &self.stem));
         let mut area = egui::ScrollArea::both().id_salt(("lua-scroll", &self.stem)).auto_shrink(false);
         let current = exec.as_ref().and_then(|e| e.as_ref().ok()).and_then(|e| e.current);
-        if self.follow && current.is_some() && current != self.followed {
-            area = area.vertical_scroll_offset(((current.unwrap() as f32) - 10.0).max(0.0) * row_h);
+        let follow = current.filter(|_| self.follow && current != self.followed);
+        for line in [follow, self.goto_line].into_iter().flatten() {
+            self.folds.reveal(line.saturating_sub(1));
+        }
+        if let Some((start, _)) = self.reveal {
+            self.folds.reveal(self.text.chars().take(start).filter(|&c| c == '\n').count());
+        }
+        let hidden = self.folds.hidden(lines);
+        let visible_index = |line: usize| hidden[..line.min(lines)].iter().filter(|&&hide| !hide).count() as f32;
+        if let Some(line) = follow {
+            area = area.vertical_scroll_offset((visible_index(line.saturating_sub(1)) - 9.).max(0.) * row_h);
         }
         self.followed = current;
         if let Some((start, end)) = self.reveal.take() {
             let line = self.text.chars().take(start).filter(|&c| c == '\n').count();
-            area = area.vertical_scroll_offset(((line as f32) - 8.0).max(0.0) * row_h);
+            area = area.vertical_scroll_offset((visible_index(line) - 8.0).max(0.0) * row_h);
             let mut state = egui::TextEdit::load_state(ui.ctx(), id).unwrap_or_default();
             state.cursor.set_char_range(Some(egui::text_selection::CCursorRange::two(
                 egui::text::CCursor::new(start),
@@ -498,7 +627,7 @@ impl LuaEditor {
             state.store(ui.ctx(), id);
         }
         if let Some(line) = self.goto_line.take() {
-            area = area.vertical_scroll_offset(((line as f32) - 8.0).max(0.0) * row_h);
+            area = area.vertical_scroll_offset((visible_index(line.saturating_sub(1)) - 7.0).max(0.0) * row_h);
             let index: usize = self.text.split_inclusive('\n').take(line.saturating_sub(1)).map(|l| l.chars().count()).sum();
             if let Some(mut state) = egui::TextEdit::load_state(ui.ctx(), id) {
                 let cursor = egui::text::CCursor::new(index);
@@ -508,6 +637,8 @@ impl LuaEditor {
             ui.memory_mut(|m| m.request_focus(id));
         }
         let cache = &mut self.cache;
+        let folded = &mut self.folded_layout;
+        let has_folds = !self.folds.closed.is_empty();
         let mut layouter = |ui: &egui::Ui, buf: &dyn egui::TextBuffer, _wrap: f32| {
             let text = buf.as_str();
             let mut h = std::collections::hash_map::DefaultHasher::new();
@@ -518,15 +649,25 @@ impl LuaEditor {
             }
             let mut job = cache.as_ref().unwrap().1.clone();
             job.wrap.max_width = f32::INFINITY;
-            ui.fonts_mut(|f| f.layout_job(job))
+            let original = ui.fonts_mut(|f| f.layout_job(job));
+            if !has_folds {
+                *folded = None;
+                return original;
+            }
+            if let Some(last) = folded && Arc::ptr_eq(&last.original, &original) && last.hidden == hidden {
+                return last.visible.clone();
+            }
+            let visible = fold_layout(original.clone(), &hidden);
+            *folded = Some(FoldedLayout { original, hidden: hidden.clone(), visible: visible.clone() });
+            visible
         };
-        let gutter = &self.gutter.1;
+        let gutter_width = (lines.to_string().len() as f32 + 4.) * font.size * 0.65;
         let text = &mut self.text;
         let scroll = area
             .show(ui, |ui| {
                 ui.horizontal_top(|ui| {
                     ui.spacing_mut().item_spacing.x = 0.0;
-                    ui.add(egui::Label::new(RichText::new(gutter).monospace().color(color(Style::Dim))).selectable(false).extend());
+                    ui.allocate_space(egui::vec2(gutter_width, row_h));
                     egui::TextEdit::multiline(text)
                         .id(id)
                         .code_editor()
@@ -539,9 +680,49 @@ impl LuaEditor {
                 .inner
             });
         let (output, view) = (scroll.inner, scroll.inner_rect);
+        let mut toggled = None;
+        let gutter = ui.painter().with_clip_rect(view);
+        for (i, row) in output.galley.rows.iter().enumerate() {
+            let r = row.rect().translate(output.galley_pos.to_vec2());
+            if r.height() == 0. || r.bottom() < view.top() { continue; }
+            if r.top() > view.bottom() { break; }
+            let right = output.galley_pos.x - 4.;
+            gutter.text(egui::pos2(right-17., r.center().y), egui::Align2::RIGHT_CENTER,
+                        (i+1).to_string(), font.clone(), color(Style::Dim));
+            if let Some(&last) = self.folds.ranges.get(&i) {
+                let rect = egui::Rect::from_x_y_ranges(right-16. ..= right, r.y_range());
+                let resp = ui.interact(rect.intersect(view), id.with(("fold", i)), egui::Sense::click());
+                let closed = self.folds.closed.contains(&i);
+                gutter.text(rect.center(), egui::Align2::CENTER_CENTER, if closed { "▶" } else { "▼" },
+                            font.clone(), if closed || resp.hovered() { Color32::WHITE } else { color(Style::Dim) });
+                if resp.on_hover_text(format!("{} lines {}–{}", if closed { "Expand" } else { "Collapse" }, i+1, last+1)).clicked() {
+                    toggled = Some(i);
+                }
+            }
+        }
+        if let Some(i) = toggled {
+            if !self.folds.closed.remove(&i) {
+                self.folds.closed.insert(i);
+                // A cursor inside the newly collapsed block moves to its header.
+                if let Some(c) = output.cursor_range {
+                    let row = output.galley.layout_from_cursor(c.primary).row;
+                    if row > i && row <= self.folds.ranges[&i] {
+                        let at: usize = self.text.split_inclusive('\n').take(i).map(|s| s.chars().count()).sum();
+                        let mut state = output.state.clone();
+                        state.cursor.set_char_range(Some(egui::text_selection::CCursorRange::one(egui::text::CCursor::new(at))));
+                        state.store(ui.ctx(), id);
+                    }
+                }
+            }
+            self.popup = None;
+            ui.ctx().request_repaint();
+        } else if output.response.has_focus() && let Some(c) = output.cursor_range {
+            let row = output.galley.layout_from_cursor(c.primary).row;
+            if hidden.get(row) == Some(&true) { self.folds.reveal(row); ui.ctx().request_repaint(); }
+        }
         // the bands: lines that ran, the running line, the matches of Ctrl+F; only in the visible part
         let painter = ui.painter().with_clip_rect(view);
-        let row = |line: usize| output.galley.rows.get(line.wrapping_sub(1)).map(|r| r.rect().translate(output.galley_pos.to_vec2()));
+        let row = |line: usize| output.galley.rows.get(line.wrapping_sub(1)).filter(|r| r.size.y > 0.).map(|r| r.rect().translate(output.galley_pos.to_vec2()));
         let band = |r: egui::Rect| egui::Rect::from_x_y_ranges(view.x_range(), r.y_range());
         if let Some(Ok(e)) = &exec {
             for &l in &e.ran {
@@ -734,6 +915,62 @@ mod tests {
         assert_eq!(at("::init::"), Some(color(Style::Label)));
         assert_eq!(at("model_unload"), Some(color(Style::Command)));
         assert_eq!(at("flag"), Some(color(Style::Var)));
+    }
+
+    #[test]
+    fn folds_follow_source_headers_and_ignore_dialogue_and_comments() {
+        let source = "::M03000::\nif flag[1] then\n  if flag[2] then\n    wait(2)\n  end\nend\n::_123::\n--[[\n::fake::\nend\n]]\ntext([=[if\n::fake2::]=])\nstop()\n::M04000::\nstop()\n";
+        let mut folds = Folds::default();
+        folds.sync(source);
+        assert_eq!(folds.ranges, BTreeMap::from([(0,13),(1,5),(2,4),(7,10),(11,12),(14,15)]));
+        folds.closed.extend([0,2]);
+        folds.sync(&format!("-- added above\n{source}"));
+        assert_eq!(folds.closed, BTreeSet::from([1,3]));
+        folds.reveal(6);
+        assert_eq!(folds.closed, BTreeSet::from([3]));
+    }
+
+    #[test]
+    fn gutter_folds_without_modifying_text_and_goto_reveals_hidden_lines() {
+        let source = "::M03000::\nwait(1)\nstop()\n::M04000::\nstop()\n";
+        let mut ed = LuaEditor::new("fold-test".into(), Origin::New, source.into());
+        let ctx = egui::Context::default();
+        let mut time = 0.0;
+        let mut draw = |ed: &mut LuaEditor, events| {
+            time += 0.12;
+            let input = egui::RawInput { time: Some(time), events,
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(900., 600.))),
+                ..Default::default() };
+            ctx.run_ui(input, |ui| { ed.ui(ui, None, None); }).shapes
+        };
+        draw(&mut ed, vec![]);
+        let triangles = draw(&mut ed, vec![]).into_iter().filter_map(|s| match s.shape {
+            egui::Shape::Text(t) if t.galley.text() == "▼" => Some(t.visual_bounding_rect().center()),
+            _ => None,
+        }).collect::<Vec<_>>();
+        assert_eq!(triangles.len(), 2);
+        let pos = triangles[0];
+        for pressed in [true, false] {
+            draw(&mut ed, vec![egui::Event::PointerMoved(pos), egui::Event::PointerButton {
+                pos, pressed, button: egui::PointerButton::Primary, modifiers: egui::Modifiers::NONE,
+            }]);
+        }
+        let layout = draw(&mut ed, vec![]).into_iter().find_map(|s| match s.shape {
+            egui::Shape::Text(t) if t.galley.text() == source => Some(t.galley),
+            _ => None,
+        }).unwrap();
+        assert_eq!(layout.rows[1].size.y, 0.);
+        assert!(layout.rows[1].visuals.mesh.is_empty());
+        assert!(layout.rows[3].size.y > 0.);
+        assert!(!ed.dirty());
+        ed.goto_line = Some(5);
+        draw(&mut ed, vec![]);
+        draw(&mut ed, vec![egui::Event::Text("-- note ".into())]);
+        assert_eq!(ed.text, source.replace("::M04000::\nstop()", "::M04000::\n-- note stop()"));
+        assert!(ed.folds.closed.contains(&0));
+        ed.goto_line = Some(2);
+        draw(&mut ed, vec![]);
+        assert!(ed.folds.closed.is_empty());
     }
 
     #[test]

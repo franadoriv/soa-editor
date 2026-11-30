@@ -23,7 +23,18 @@
  * Until the scene runs (state 8 of
  * the field mode, where its script is updated) the port goes as fast as it can, drawing nothing and
  * playing no sound (port_fast): the logos take no time, and the scene starts about a second after the
- * window opens. */
+ * window opens.
+ *
+ * SOAL_NEW_GAME_SCENE=me034z makes the title's New Game start in that scene. New Game warps to the game's
+ * first scene (me201a, titleNewGameScriptPath) after its own setup (titleInitNewGame); in state 1 of that
+ * entry into the field, coming from the title, that scene is replaced by this one and Vyse is put in the
+ * party, as for SOAL_SCENE. A loaded save comes from the title too, with its own scene: it is left alone.
+ *
+ * SOAL_ATTRACT=0 leaves out the demos the title plays before it shows (me299a, then me297a after a wait
+ * at the title): when the title's own mode is about to start one (7 or 8 of titleModeHandlers), it is
+ * set to 9, the title screen, where the game goes when a demo ends. With SOAL_SCENE the first demo is
+ * still started, since its entry into the field is the one that scene takes. An export without the
+ * demos' files needs this (tools/port/web_export.py). */
 #include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -31,7 +42,8 @@
 #include "port_host.h"
 
 /* Words of the game's memory in this build (GEAE8P), by the symbols that name them. */
-#define MAIN_MODE 0x803475CCu    /* lbl_803475CC: the main loop's mode; 6 is the field (main.c) */
+#define MAIN_MODE 0x803475CCu    /* lbl_803475CC: the main loop's mode; 3 is the title, 6 the field (main.c) */
+#define TITLE_STATE 0x80311AE0u  /* lbl_80311AD4[3]: the state of mode 3 (title.c's MODE) */
 #define FIELD_STATE 0x80311AECu  /* lbl_80311AD4[6]: the state of mode 6 */
 #define SCENE_CHOSEN 0x803475D4u /* lbl_803475D4 */
 #define FIELD_CLOSING 0x803475D8u /* lbl_803475D8: 1 sends the field mode to its last state */
@@ -92,25 +104,26 @@ static int parse_scene(const char *name, long *number, int *part)
     return end == name + 5 && *number >= 0 && *number <= 599 && *part >= 'a' && *part <= 'z';
 }
 
+static int scene_started; /* SOAL_SCENE: 0 before the field's first entry, 1 when the scene was set, 2 when it runs */
+
 static void start_scene(const char *name)
 {
-    static int done;
     long number;
     int part;
 
-    if (done == 1 && word(MAIN_MODE) == 6 && word(FIELD_STATE) == 8) {
-        done = 2;
+    if (scene_started == 1 && word(MAIN_MODE) == 6 && word(FIELD_STATE) == 8) {
+        scene_started = 2;
         port_fast = 0;
         port_log("retrace %u: the scene runs; real time from here", port_frame);
     }
-    if (done == 0 && port_frame > 6000) { /* the field never came: stop hurrying */
-        done = 2;
+    if (scene_started == 0 && port_frame > 6000) { /* the field never came: stop hurrying */
+        scene_started = 2;
         port_fast = 0;
     }
-    if (done || word(MAIN_MODE) != 6 || word(FIELD_STATE) != 1 || word(SCENE_CHOSEN) != 1) return;
-    done = 1;
+    if (scene_started || word(MAIN_MODE) != 6 || word(FIELD_STATE) != 1 || word(SCENE_CHOSEN) != 1) return;
+    scene_started = 1;
     if (!parse_scene(name, &number, &part)) {
-        done = 2;
+        scene_started = 2;
         port_fast = 0;
         port_log("SOAL_SCENE=%s is not a scene name (me, three digits, a letter): the game's own scene", name);
         return;
@@ -124,19 +137,62 @@ static void start_scene(const char *name)
     port_log("retrace %u: starting in scene me%03ld%c instead (SOAL_SCENE), a new game with Vyse in the party", port_frame, number, part);
 }
 
+static void new_game_scene(const char *name)
+{
+    static uint32_t before; /* the main mode the field was entered from */
+    uint32_t mode = word(MAIN_MODE);
+    long number;
+    int part;
+
+    if (mode != 6) {
+        before = mode;
+        return;
+    }
+    if (before != 3 || word(FIELD_STATE) != 1 || word(SCENE_CHOSEN) != 1) return;
+    before = 6; /* once for this entry */
+    if (word(SCENE_NUMBER) != 201 || *port_ram(SCENE_PART, 1) != 'a') return; /* a loaded save */
+    if (!parse_scene(name, &number, &part)) {
+        port_log("SOAL_NEW_GAME_SCENE=%s is not a scene name (me, three digits, a letter): the game's own scene", name);
+        return;
+    }
+    if (number == 201 && part == 'a') return; /* the game's own: its script puts Vyse in the party */
+    put_be32(port_ram(SCENE_PREVIOUS, 4), (uint32_t)number);
+    put_be32(port_ram(SCENE_NUMBER, 4), (uint32_t)number);
+    *port_ram(SCENE_PART, 1) = (uint8_t)part;
+    partyInsertCharacter(0);
+    port_log("retrace %u: New Game starts in scene me%03ld%c instead (SOAL_NEW_GAME_SCENE), with Vyse in the party", port_frame, number, part);
+}
+
+static void skip_attract(void)
+{
+    uint32_t state;
+
+    if (word(MAIN_MODE) != 3) return;
+    state = word(TITLE_STATE);
+    if (state != 7 && state != 8) return;
+    put_be32(port_ram(TITLE_STATE, 4), 9);
+    port_log("retrace %u: the title's demo is left out (SOAL_ATTRACT=0)", port_frame);
+}
+
 void port_script_trace_frame(void);
 
 void port_debug_frame(void)
 {
     static int select = -1;
-    static const char *scene;
+    static const char *scene, *new_game;
+    static int attract;
 
     port_script_trace_frame();
     if (select < 0) {
         select = port_setting_number("SOAL_SCENE_SELECT", 0) != 0;
         scene = port_setting("SOAL_SCENE", NULL);
+        new_game = port_setting("SOAL_NEW_GAME_SCENE", NULL);
+        attract = port_setting_number("SOAL_ATTRACT", 1) != 0;
         port_fast = scene != NULL;
     }
     if (scene) start_scene(scene);
+    if (new_game) new_game_scene(new_game);
+    /* SOAL_SCENE's scene takes the place of the first demo's: that one entry into the field is needed */
+    if (!attract && (!scene || scene_started)) skip_attract();
     if (select) scene_select();
 }

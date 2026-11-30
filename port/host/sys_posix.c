@@ -3,16 +3,18 @@
 #ifndef _WIN32
 #define _GNU_SOURCE
 #include <dirent.h>
-#include <execinfo.h>
-#include <signal.h>
 #include <stdio.h>
 #include <string.h>
 #include <strings.h>
-#include <sys/mman.h>
 #include <sys/stat.h>
 #include <time.h>
+#ifndef __wasi__
+#include <execinfo.h>
+#include <signal.h>
+#include <sys/mman.h>
 #include <ucontext.h>
 #include <unistd.h>
+#endif
 
 #include "port_host.h"
 
@@ -24,6 +26,12 @@ double port_sys_seconds(void)
     return (double)now.tv_sec + (double)now.tv_nsec / 1.0e9;
 }
 
+#ifdef __wasi__
+/* The compiled module has its own linear memory and reports traps through its host. */
+void port_sys_map_memory(void) {}
+void port_sys_catch_faults(void) {}
+void port_sys_backtrace(void) {}
+#else
 void port_sys_backtrace(void)
 {
     void *frames[48];
@@ -68,6 +76,7 @@ void port_sys_map_memory(void)
     map_fixed(GUEST_HW_BASE, GUEST_HW_SIZE, -1, "the hardware register area");
     close(fd);
 }
+#endif
 
 void port_sys_make_folder_for(const char *path)
 {

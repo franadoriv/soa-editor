@@ -11,8 +11,10 @@ eframe = { version = "0.37", features = ["persistence"] }
 encoding_rs = "0.8.44"
 miniz_oxide = "0.8"
 png = "0.17"
+rfd = "0.15"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+tempfile = "3"
 
 # the Lua tab's text editor (Monaco in a WebView2 view, src/monaco.rs)
 [target.'cfg(windows)'.dependencies]

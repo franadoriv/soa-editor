@@ -1,5 +1,6 @@
 #include "game/system/main.h"
 #include "game/controller.h"
+#include "game/script/scpt_names.h"
 
 /* [V] EABI varargs layout used by the compiler and vsprintf. */
 typedef struct mainEabiVaList {
@@ -475,7 +476,7 @@ void mainUpdateMode(void)
         break;
     case 7:
         bUpdateMode();
-        scptSetSystemVar15(10000);
+        scptSetSystemVar15(SCPT_ARRIVAL_FROM_BATTLE);
         lbl_803475B0 = 1;
         break;
     case 9:

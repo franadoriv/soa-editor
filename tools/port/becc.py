@@ -26,8 +26,8 @@ in part is compiled whole; the definitions another unit owns are made local to t
 unused, and the unit's own calls of such a function go to the owner's. (Weak symbols would say the
 same, but only ELF has them.)
 
-The target is 32-bit x86 Linux; BECC_TARGET names another triple (i686-pc-windows-msvc) and BECC_CLANG
-the compiler.
+The default target is 32-bit x86 Linux. BECC_TARGET can select Windows x86 or the 32-bit WebAssembly
+guest for macOS, and BECC_CLANG selects the compiler.
 
 Calls without a prototype. The original compiler passes a float argument in a floating-point register
 whether or not the callee was declared, so the sources call functions through implicit or empty
@@ -61,10 +61,12 @@ import sys
 
 CLANG = os.environ.get("BECC_CLANG", "clang-18")
 TARGET = ["--target=" + os.environ.get("BECC_TARGET", "i386-linux-gnu")]
+WASM = TARGET[0].startswith("--target=wasm32-")
+X86_FLAGS = [] if WASM else ["-msse2", "-mfpmath=sse"]
 # IR generation. No optimization here: the rewrite needs every memory access to be explicit.
 IRGEN = [
     "-S", "-emit-llvm", "-O0", "-Xclang", "-disable-O0-optnone", "-fno-discard-value-names",
-    "-fno-pic", "-malign-double", "-msse2", "-mfpmath=sse", "-ffp-contract=off",
+    "-fno-pic", *([] if WASM else ["-malign-double", *X86_FLAGS]), "-ffp-contract=off",
     "-fwrapv", "-fno-strict-aliasing", "-fno-delete-null-pointer-checks",
     "-ftrivial-auto-var-init=zero", "-fno-builtin", "-fsigned-char",
 ]
@@ -262,7 +264,7 @@ class Types:
 
 SIMPLE = re.compile(r"zeroinitializer|undef|poison")
 INT = re.compile(r"-?\d+|true|false")
-FP = re.compile(r"[-+]?(?:0x[0-9A-Fa-f]+|\d+\.\d*(?:[eE][-+]?\d+)?)")
+FP = re.compile(r"f0x[0-9A-Fa-f]+|[-+]?(?:0x[0-9A-Fa-f]+|\d+\.\d*(?:[eE][-+]?\d+)?)")
 GLOBAL = re.compile(r'@(?:"[^"]*"|[-a-zA-Z$._0-9]+)')
 EXPR = re.compile(r"[a-z_]+(?: [a-z_]+)* ?\(")
 
@@ -274,6 +276,8 @@ def byteswap(value, bits):
 
 def fp_bits(text, name):
     """Bit pattern of a float or double constant as LLVM prints it."""
+    if text.startswith("f0x"):  # LLVM 23 prints the bits in the constant's own precision.
+        return int(text[3:], 16)
     if text.lower().startswith(("0x", "-0x", "+0x")):
         if not re.fullmatch(r"0x[0-9A-Fa-f]{16}", text):
             raise Unsupported("floating-point constant " + text)
@@ -655,9 +659,11 @@ class Module:
         arguments, before = split_top(rest[name.end() + 1:end - 1]), []
         kinds = [type_text(parse_type(argument, 0)[0]) for argument in arguments]
         bases = [parameter.split(".")[0] for parameter in parameters]
-        have, want = [REGISTER.get(kind) for kind in kinds], [REGISTER.get(base) for base in bases]
+        registers = {**REGISTER, "i64": "g"} if WASM else REGISTER
+        have, want = [registers.get(kind) for kind in kinds], [registers.get(base) for base in bases]
         changed = False
-        if not variadic and None not in have and None not in want and have[:len(want)] != want:
+        supplied = have if WASM else have[:len(want)]
+        if not variadic and None not in have and None not in want and supplied != want:
             # The console passes integers and pointers in one set of registers and floats in another,
             # so only the order within each kind matters there. Hand each parameter the next argument
             # of its kind; an argument the callee has no parameter for is dropped, as it ignores it.
@@ -665,7 +671,7 @@ class Module:
                       "f": [i for i, kind in enumerate(have) if kind == "f"]}
             matched = []
             for parameter, base in zip(parameters, bases):
-                queue = queues[REGISTER[base]]
+                queue = queues[registers[base]]
                 if queue:
                     index = queue.pop(0)
                     matched.append(self.convert(arguments[index], kinds[index], parameter, indent, before))
@@ -678,11 +684,12 @@ class Module:
                 if index >= len(bases):
                     break
                 wanted_aggregate = parameters[index].partition(".")[2][:1] in ("v", "r")
-                if ({kinds[index], bases[index]} == FLOATING
+                if ((kinds[index] != bases[index] if WASM else {kinds[index], bases[index]} == FLOATING)
                         or bool(AGGREGATE.search(argument)) != wanted_aggregate):
                     arguments[index] = self.convert(argument, kinds[index], parameters[index], indent, before)
                     kinds[index], changed = bases[index], True
-        fix_return = returned != wanted and (returned in FLOATING or wanted in FLOATING or "void" in (returned, wanted))
+        fix_return = returned != wanted and (WASM or returned in FLOATING or wanted in FLOATING
+                                              or "void" in (returned, wanted))
         if not changed and not fix_return:
             return [line]
         self.adapted += 1
@@ -703,6 +710,13 @@ class Module:
         if returned in FLOATING and wanted in FLOATING:
             out.append("%s%s = %s %s %s to %s" % (indent, result, "fpext" if returned == "double" else "fptrunc",
                                                   wanted, value, returned))
+        elif wanted == "ptr" and returned.startswith("i"):
+            out.append("%s%s = ptrtoint ptr %s to %s" % (indent, result, value, returned))
+        elif wanted.startswith("i") and returned == "ptr":
+            out.append("%s%s = inttoptr %s %s to ptr" % (indent, result, wanted, value))
+        elif wanted.startswith("i") and returned.startswith("i"):
+            operation = "trunc" if int(wanted[1:]) > int(returned[1:]) else "zext"
+            out.append("%s%s = %s %s %s to %s" % (indent, result, operation, wanted, value, returned))
         else:  # an integer expected of a function that returns a float, or the reverse: no meaningful value
             out.append("%s%s = select i1 true, %s %s, %s %s" % (indent, result, returned, zero, returned, zero))
         return out
@@ -711,7 +725,8 @@ class Module:
         """The argument as the parameter's type; conversions go to `before`. Returns the new argument."""
         base, _, extension = parameter.partition(".")
         words = argument.split()
-        value = words[-1]
+        expression = re.search(r"\b(?:getelementptr|inttoptr|ptrtoint|bitcast|addrspacecast)(?: \w+)* \(", argument)
+        value = argument[expression.start():] if expression else words[-1]
         given = aggregate_of(argument, self.types)
         if extension[:1] in ("v", "r"):
             # The definition takes a structure by value (or returns one into this place) and the call
@@ -857,8 +872,9 @@ class Module:
 
 
 def rewrite(text, externs=frozenset(), replaced=frozenset(), signatures=None, report=None):
-    if "target triple = \"i386" not in text and "target triple = \"i686" not in text:
-        raise Unsupported("the rewrite assumes 32-bit x86 IR")
+    targets = ("wasm32",) if WASM else ("i386", "i686")
+    if not any(f'target triple = "{target}' in text for target in targets):
+        raise Unsupported("the rewrite needs 32-bit pointers in LLVM IR")
     module = Module(text, externs, replaced, signatures)
     out = module.run()
     if report is not None:
@@ -872,7 +888,7 @@ def rewrite(text, externs=frozenset(), replaced=frozenset(), signatures=None, re
 
 def main(argv):
     externs, keep, output, optimize, passthrough, source = frozenset(), False, None, "-O1", [], None
-    stage, signatures, owners, unit = "all", None, {}, None
+    stage, signatures, owners, unit, addresses = "all", None, {}, None, None
     i = 0
     while i < len(argv):
         arg = argv[i]
@@ -893,6 +909,10 @@ def main(argv):
             i += 1
             with open(argv[i], encoding="utf-8") as handle:
                 externs = frozenset(line.strip() for line in handle if line.strip())
+        elif arg == "--addresses":
+            i += 1
+            with open(argv[i], encoding="utf-8") as handle:
+                addresses = {name: int(address) for name, address in map(str.split, handle)}
         elif arg == "--keep-ir":
             keep = True
         elif arg == "--opt":
@@ -922,6 +942,10 @@ def main(argv):
     try:
         replaced = frozenset(name for name, owner in owners.items() if owner != unit)
         text = rewrite(text, externs, replaced, signatures, report)
+        if WASM:
+            from wasm_abi import rewrite_declarations
+
+            text = rewrite_declarations(text, addresses or {}, signatures or {})
     except Unsupported as error:
         sys.exit("becc: %s: %s" % (source or plain, error))
     if report[0]:
@@ -930,7 +954,7 @@ def main(argv):
         print("becc: %d arguments missing in calls (tools/port/check_calls.py lists them)" % report[1])
     with open(swapped, "w", encoding="utf-8") as handle:
         handle.write(text)
-    subprocess.run([CLANG, *TARGET, "-c", optimize, "-fno-pic", "-msse2", "-mfpmath=sse",
+    subprocess.run([CLANG, *TARGET, "-c", optimize, "-fno-pic", *X86_FLAGS,
                     "-Wno-override-module", swapped, "-o", output], check=True)
     if not keep:
         os.remove(swapped)

@@ -215,7 +215,10 @@ GfxTexture *gfx_texture(uint32_t address, unsigned width, unsigned height, unsig
             free(cache[i].pixels);
         }
         t = &cache[i];
+        uint32_t gl_name = t->gl_name;
         memset(t, 0, sizeof *t);
+        t->gl_name = gl_name;
+        t->gl_version = UINT32_MAX;
         t->address = address, t->width = width, t->height = height, t->format = format;
         t->tlut_offset = tlut_offset, t->tlut_format = tlut_format;
         t->pixels = malloc((size_t)width * height * sizeof *t->pixels);

@@ -15,7 +15,7 @@
   window.addEventListener("unhandledrejection", (e) => post({ t: "log", text: String(e.reason) }));
   let monaco = null;
   let editor = null;
-  const scripts = new Map(); // stem -> { model, view, decorations, timer, dirty }
+  const scripts = new Map(); // stem -> { model, view, decorations, dirty }
   let current = null;
   const waiting = new Map(); // question id -> resolve
   let nextId = 1;
@@ -28,7 +28,6 @@
   function flush(stem) {
     const s = scripts.get(stem);
     if (!s || !s.dirty) return;
-    clearTimeout(s.timer);
     s.dirty = false;
     post({ t: "text", stem, text: s.model.getValue(monaco.editor.EndOfLinePreference.LF) });
   }
@@ -50,12 +49,11 @@
     if (!s) {
       const model = monaco.editor.createModel(text, "soa-lua", monaco.Uri.parse("soa:///" + stem + ".lua"));
       model.setEOL(monaco.editor.EndOfLineSequence.LF);
-      s = { model, view: null, decorations: [], timer: null, dirty: false };
+      s = { model, view: null, decorations: [], dirty: false };
       model.onDidChangeContent(() => {
         if (applying) return;
         s.dirty = true;
-        clearTimeout(s.timer);
-        s.timer = setTimeout(() => flush(stem), 150);
+        flush(stem);
       });
       scripts.set(stem, s);
     } else if (!s.dirty && s.model.getValue(monaco.editor.EndOfLinePreference.LF) !== text) {
@@ -342,6 +340,9 @@
       Variable: monaco.languages.CompletionItemKind.Variable,
       Label: monaco.languages.CompletionItemKind.Reference,
     };
+    monaco.languages.registerFoldingRangeProvider("soa-lua", {
+      provideFoldingRanges: async (model) => (await ask("folds", model, { lineNumber: 1, column: 1 })) || [],
+    });
     monaco.languages.registerCompletionItemProvider("soa-lua", {
       triggerCharacters: [":"],
       provideCompletionItems: async (model, position) => {
@@ -472,6 +473,7 @@
       fontLigatures: false,
       minimap: { enabled: true },
       glyphMargin: true,
+      showFoldingControls: "always",
       lineNumbersMinChars: 5,
       scrollBeyondLastLine: false,
       smoothScrolling: true,

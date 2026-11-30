@@ -8,7 +8,7 @@
 //! form is described in docs/lua-scripting.md; reading it back is the compiler's job.
 
 use super::ops::{COUNT, OPS};
-use super::{grammar, is_sentinel, parse, relative, swap, walk, Analysis, Gap, Instr, Kind, Script, NAME, PREFIX, TERM};
+use super::{grammar, is_sentinel, names, parse, relative, swap, walk, Analysis, Gap, Instr, Kind, Script, NAME, PREFIX, TERM};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::OnceLock;
 
@@ -1164,9 +1164,37 @@ fn variable(w: u32) -> String {
     let i = w & 0xFF_FFFF;
     match w >> 24 {
         0x10 => format!("byte[0x{i:x}]"),
-        0x20 => format!("flag[0x{i:x}]"),
+        0x20 => match names::flag(i) {
+            Some(n) => format!("flag[{n}]"),
+            None => format!("flag[0x{i:x}]"),
+        },
         0x40 => format!("f[{i}]"),
-        _ => format!("sys[{i}]"),
+        _ => match names::sys(i) {
+            Some(n) => format!("sys[{n}]"),
+            None => format!("sys[{i}]"),
+        },
+    }
+}
+
+/// A whole number that fits a word exactly, from the `f32` bits of a literal.
+fn whole(bits: u32) -> Option<u32> {
+    let v = f32::from_bits(bits);
+    (v.fract() == 0.0 && (0.0..16_777_216.0).contains(&v) && bits >> 31 == 0).then_some(v as u32)
+}
+
+/// The name of literal `e` as a value of the system variable `var`, when both are that.
+fn value_name(var: &Expr, e: &Expr) -> Option<&'static str> {
+    match (var, e) {
+        (Expr::Var(w), Expr::Num(bits)) if w >> 24 == 0x50 => names::value(w & 0xFF_FFFF, whole(*bits)?),
+        _ => None,
+    }
+}
+
+/// The name of literal `e` as a flag index (the operand of flag_set and the like).
+fn flag_name(e: &Expr) -> Option<&'static str> {
+    match e {
+        Expr::Num(bits) => names::flag(whole(*bits)?),
+        _ => None,
     }
 }
 
@@ -1194,11 +1222,18 @@ fn expr_into(e: &Expr, parent: u8, right: bool, hex: bool, out: &mut String) {
                 expr_into(b, 0, false, false, &mut s);
                 s.push(')');
             } else {
-                expr_into(a, op.prec(), false, false, &mut s);
+                let compare = op.prec() == 3;
+                match value_name(b, a).filter(|_| compare) {
+                    Some(n) => s.push_str(n),
+                    None => expr_into(a, op.prec(), false, false, &mut s),
+                }
                 s.push(' ');
                 s.push_str(op.text());
                 s.push(' ');
-                expr_into(b, op.prec(), true, false, &mut s);
+                match value_name(a, b).filter(|_| compare) {
+                    Some(n) => s.push_str(n),
+                    None => expr_into(b, op.prec(), true, false, &mut s),
+                }
             }
             (s, op.prec())
         }
@@ -1271,11 +1306,14 @@ impl Writer {
         let mut parts = Vec::new();
         for a in args {
             parts.push(match a {
-                Arg::Expr(e) => {
-                    let mut s = String::new();
-                    expr_into(e, 0, false, hex, &mut s);
-                    s
-                }
+                Arg::Expr(e) => match flag_name(e).filter(|_| hex) {
+                    Some(n) => n.to_string(),
+                    None => {
+                        let mut s = String::new();
+                        expr_into(e, 0, false, hex, &mut s);
+                        s
+                    }
+                },
                 Arg::Label(l) => l.clone(),
                 Arg::Name(b) => lua_string(b),
                 Arg::Word(w) => if *w < 0x10000 { format!("{w}") } else { format!("0x{w:x}") },
@@ -1304,7 +1342,10 @@ impl Writer {
                         Expr::Bin(op, a, _) if op.update_word().is_some() && **a == Expr::Var(*var) => {
                             format!("{v} = ({})", expr(value))
                         }
-                        _ => format!("{v} = {}", expr(value)),
+                        _ => match value_name(&Expr::Var(*var), value) {
+                            Some(n) => format!("{v} = {n}"),
+                            None => format!("{v} = {}", expr(value)),
+                        },
                     },
                     Some(op) => {
                         let mut r = String::new();
@@ -1348,7 +1389,13 @@ impl Writer {
                 Stmt::Switch { value, cases } => {
                     let cases: Vec<String> = cases
                         .iter()
-                        .map(|(v, t)| if *v == u32::MAX { format!("default = {t}") } else { format!("[{v}] = {t}") })
+                        .map(|(v, t)| match (*v, value) {
+                            (u32::MAX, _) => format!("default = {t}"),
+                            (v, Expr::Var(w)) if w >> 24 == 0x50 && names::value(w & 0xFF_FFFF, v).is_some() => {
+                                format!("[{}] = {t}", names::value(w & 0xFF_FFFF, v).unwrap_or_default())
+                            }
+                            (v, _) => format!("[{v}] = {t}"),
+                        })
                         .collect();
                     self.line(indent, &format!("switch({}, {{{}}})", expr(value), cases.join(", ")));
                 }

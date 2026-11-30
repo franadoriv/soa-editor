@@ -1,7 +1,7 @@
 //! Run a scene in the PC port: the project's scripts (`SOAL_SCT_DIR`), the scene to start in
 //! (`SOAL_SCENE`, which skips the title and its menus), and a memory card of its own under
 //! `build/editor-play/`, so that the user's saves are not touched. The port's log goes there too, and the
-//! trace of what the scene's script runs (`SOAL_SCT_TRACE`, port/host/script_trace.c), which the Lua tab
+//! trace of what the scene's script runs (`SOAL_SCT_TRACE`, port/host/script_trace.c), which the Script workspace
 //! shows as highlighted lines.
 
 use crate::project::{scene_of, Project};
@@ -17,7 +17,13 @@ pub fn repository() -> PathBuf {
 /// The PC port's program: SOAL_PORT, else the repository's build.
 pub fn port_program() -> PathBuf {
     std::env::var_os("SOAL_PORT").map(PathBuf::from).unwrap_or_else(|| {
-        if cfg!(windows) { repository().join("build/port-win/soal.exe") } else { repository().join("build/port/soal") }
+        if cfg!(windows) {
+            repository().join("build/port-win/soal.exe")
+        } else if cfg!(target_os = "macos") {
+            repository().join("build/port-macos/soal")
+        } else {
+            repository().join("build/port/soal")
+        }
     })
 }
 
@@ -86,25 +92,31 @@ pub fn ready(stem: &str) -> Result<(), String> {
 /// (the parent of `field/`). The project must be built already.
 pub fn launch(stem: &str, project: &Project, disc: &Path) -> Result<Child, String> {
     ready(stem)?;
-    let abs = |p: &Path| std::path::absolute(p).unwrap_or_else(|_| p.to_path_buf());
-    let repo = repository();
+    let settings = crate::settings::ProjectSettings::load(&project.root)?;
+    let repo = repository().canonicalize().unwrap_or_else(|_| repository());
+    // The macOS guest mounts the checkout as its working directory.
+    let guest_path = |p: &Path| {
+        let path = crate::paths::tidy(&std::path::absolute(p).unwrap_or_else(|_| p.to_owned()));
+        if cfg!(target_os = "macos") { path.strip_prefix(&repo).unwrap_or(&path).to_owned() } else { path }
+    };
     let out = repo.join("build").join("editor-play");
     std::fs::create_dir_all(&out).map_err(|e| format!("{}: {e}", out.display()))?;
     let _ = std::fs::remove_file(trace_path());
     let mut command = Command::new(port_program());
     command.current_dir(&repo);
+    if let Some(settings) = settings { settings.configure(&mut command); }
     for key in ["SOAL_FRAMES", "SOAL_DUMP", "SOAL_VIDEO", "SOAL_WAV", "SOAL_PAD", "SOAL_POKE", "SOAL_SCENE_SELECT", "SOAL_WINDOW"] {
         command.env_remove(key);
     }
     command
         .env("SOAL_SCENE", stem)
-        .env("SOAL_SCT_DIR", abs(&project.sct_dir()))
-        .env("SOAL_DISC", abs(disc))
-        .env("SOAL_CARD", out.join("card-a.raw"))
-        .env("SOAL_SCT_TRACE", trace_path());
+        .env("SOAL_SCT_DIR", guest_path(&project.sct_dir()))
+        .env("SOAL_DISC", guest_path(disc))
+        .env("SOAL_CARD", guest_path(&out.join("card-a.raw")))
+        .env("SOAL_SCT_TRACE", guest_path(&trace_path()));
     let dol = disc.join("..").join("sys").join("main.dol");
     if dol.is_file() {
-        command.env("SOAL_DOL", abs(&dol));
+        command.env("SOAL_DOL", guest_path(&dol));
     }
     let log = std::fs::File::create(log_path()).map_err(|e| e.to_string())?;
     command.stderr(log.try_clone().map_err(|e| e.to_string())?).stdout(log);

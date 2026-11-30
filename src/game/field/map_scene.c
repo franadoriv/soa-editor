@@ -2,6 +2,7 @@
 #include "game/memory.h"
 #include "game/controller.h"
 #include "game/system/game_state.h"
+#include "game/script/scpt_names.h"
 
 
 void GXInvalidateTexAll(void);
@@ -1137,7 +1138,7 @@ s32 mapStartSceneLoads(void) {
     void (*callback)(UnkTask *);
 
     if ((((s32) lbl_80311AC0.previous != 0x83) || ((s32) lbl_80311AC0.part != 0x65)) && ((s32) lbl_803475B0 == 1)) {
-        scptSetSystemVar15(0x2710);
+        scptSetSystemVar15(SCPT_ARRIVAL_FROM_BATTLE);
     }
     if ((((s32) lbl_803475B0 == 1) || ((s32) lbl_80347280 == 1)) && !(lbl_80310B3C.fields.unkC8 & 0x200) && ((s8) lbl_80310A1C.intro == 0)) {
         fldInitBattleResults();

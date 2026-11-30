@@ -11,8 +11,7 @@
  * The frame buffer object is used upside down on purpose: its row 0 is the top row of the picture,
  * so that scissor boxes, copies and read-backs use the console's coordinates unchanged.
  *
- * Only the creation of the context is system code (live.c); what is here would work with any. It is
- * compiled for Windows only because no other system has a live.c yet. */
+ * Windows and macOS provide the context. The macOS game module sends batches to the native renderer. */
 #include <math.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -20,16 +19,12 @@
 
 #include "gfx.h"
 
+#if defined(_WIN32) || defined(SOAL_NATIVE_GL)
+#include "live_settings.h"
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <GL/gl.h>
-
-/* live.c */
-int port_live_gl_start(void);
-void *port_live_gl_function(const char *name);
-void port_live_gl_swap(void);
-void port_live_size(int *width, int *height);
 
 /* What the system's header (OpenGL 1.1) does not declare. */
 #define GL_FRAGMENT_SHADER 0x8B30
@@ -100,6 +95,22 @@ void port_live_size(int *width, int *height);
 GL_FUNCTIONS
 #undef X
 
+#else
+#include <OpenGL/gl3.h>
+
+int port_live_gl_early_tests(void);
+#endif
+
+int port_live_gl_start(void);
+void port_live_gl_swap(void);
+void port_live_size(int *width, int *height);
+#ifdef _WIN32
+void *port_live_gl_function(const char *name);
+#define GLSL_VERSION "#version 420 compatibility\n"
+#else
+#define GLSL_VERSION "#version 410 core\n"
+#endif
+
 #define BATCH_LIMIT 30000 /* vertices */
 #define PROGRAM_LIMIT 256
 #define KEY_LIMIT (8 + 16 * sizeof(GfxStage))
@@ -110,8 +121,6 @@ typedef struct Program {
     GLint reg, konst, alpha_ref, scale, fog, fog_color, view_scale, view_offset;
 } Program;
 
-static GfxVertex batch[BATCH_LIMIT];
-static int batch_count;
 /* SOAL_TRACE=time: seconds spent in each part since the last report, and how often. */
 static double spent[4];
 static unsigned times[4];
@@ -119,6 +128,9 @@ enum { IN_STATE, IN_DRAW, IN_READ, IN_PRESENT };
 static Program programs[PROGRAM_LIMIT];
 static int program_count;
 static GLuint frame_buffer, frame_color, frame_depth, vertex_buffer;
+#ifdef SOAL_NATIVE_GL
+static GLuint resolve_buffer;
+#endif
 static char source[60000];
 static size_t source_length;
 
@@ -152,7 +164,7 @@ static GLuint compile(GLenum kind, const char *text)
 }
 
 static const char vertex_shader[] =
-    "#version 420 compatibility\n"
+    GLSL_VERSION
     "in vec4 a_position; in vec4 a_color0; in vec4 a_color1;\n"
     "in vec3 a_tex0; in vec3 a_tex1; in vec3 a_tex2; in vec3 a_tex3;\n"
     "in vec3 a_tex4; in vec3 a_tex5; in vec3 a_tex6; in vec3 a_tex7;\n"
@@ -212,8 +224,14 @@ static void emit_fragment_shader(void)
     unsigned i;
 
     source_length = 0;
-    emit("#version 420 compatibility\n");
-    if (state->depth_early) emit("layout(early_fragment_tests) in;\n"); /* GXSetZCompLoc: depth before texturing */
+    emit(GLSL_VERSION);
+#ifdef SOAL_NATIVE_GL
+    if (state->depth_early && port_live_gl_early_tests()) {
+        emit("#extension GL_ARB_shader_image_load_store : require\nlayout(early_fragment_tests) in;\n");
+    }
+#else
+    if (state->depth_early) emit("layout(early_fragment_tests) in;\n");
+#endif
     emit("uniform ivec4 u_reg[4]; uniform ivec4 u_konst[4]; uniform ivec2 u_alpha_ref;\n"
          "uniform sampler2D u_tex[8]; uniform vec2 u_scale[16];\n"
          "uniform vec4 u_fog; uniform vec3 u_fog_color;\n"
@@ -380,7 +398,7 @@ static GLenum blend_factor(int which, int source_side)
 }
 
 /* The state of the registers, given to GL. Called when a triangle follows a change. */
-static void apply_state(void)
+void gfx_gl_apply(void)
 {
     static const GLenum wrap[4] = {GL_CLAMP_TO_EDGE, GL_REPEAT, GL_MIRRORED_REPEAT, GL_REPEAT};
     static const GLenum depth_function[8] = {GL_NEVER, GL_LESS, GL_EQUAL, GL_LEQUAL, GL_GREATER, GL_NOTEQUAL,
@@ -392,7 +410,6 @@ static void apply_state(void)
     unsigned i;
     double start = port_sys_seconds();
 
-    gfx_prepare_state();
     program = program_for_state();
     glUseProgram(program->name);
     glUniform4iv(program->reg, 4, &gfx.tev_register[0][0]);
@@ -471,26 +488,302 @@ static void apply_state(void)
     spent[IN_STATE] += port_sys_seconds() - start, times[IN_STATE]++;
 }
 
-void gfx_gl_flush(void)
+static void vertex_layout(void)
 {
-    int i;
+    for (GLuint i = 0; i < 11; i++) glEnableVertexAttribArray(i);
+    glVertexAttribPointer(0, 4, GL_FLOAT, GL_FALSE, sizeof(GfxVertex), (void *)offsetof(GfxVertex, x));
+    glVertexAttribPointer(1, 4, GL_FLOAT, GL_FALSE, sizeof(GfxVertex), (void *)offsetof(GfxVertex, color[0]));
+    glVertexAttribPointer(2, 4, GL_FLOAT, GL_FALSE, sizeof(GfxVertex), (void *)offsetof(GfxVertex, color[1]));
+    for (GLuint i = 0; i < 8; i++) {
+        glVertexAttribPointer(3 + i, 3, GL_FLOAT, GL_FALSE, sizeof(GfxVertex),
+                              (void *)offsetof(GfxVertex, tex[i]));
+    }
+}
+
+void gfx_gl_submit(const GfxVertex *vertices, unsigned count)
+{
+    double start = port_sys_seconds();
+    glBindBuffer(GL_ARRAY_BUFFER, vertex_buffer);
+    glBufferData(GL_ARRAY_BUFFER, (ptrdiff_t)((size_t)count * sizeof *vertices), vertices, GL_STREAM_DRAW);
+#ifdef _WIN32
+    vertex_layout();
+#endif
+    glDrawArrays(GL_TRIANGLES, 0, (GLsizei)count);
+    spent[IN_DRAW] += port_sys_seconds() - start, times[IN_DRAW]++;
+}
+
+/* -- the frame buffer ------------------------------------------------------------------------------- */
+
+/* GXSetCopyClear's colour and depth into a rectangle, under the colour, alpha and depth write
+ * controls (gfx_fifo.c does the same for the software frame buffer). */
+void gfx_gl_clear(int left, int top, int width, int height)
+{
+    int colour = (gfx.bp[0x41] >> 3 & 1) != 0, alpha = (gfx.bp[0x41] >> 4 & 1) && (gfx.bp[0x43] & 7) == 1;
+
+    gfx_gl_flush();
+    glEnable(GL_SCISSOR_TEST);
+    glScissor(left, top, width, height);
+    glColorMask(colour, colour, colour, alpha);
+    glDepthMask(gfx.bp[0x40] >> 4 & 1 ? GL_TRUE : GL_FALSE);
+    glClearColor((float)(gfx.bp[0x4F] & 0xFF) / 255.0f, (float)(gfx.bp[0x50] >> 8 & 0xFF) / 255.0f,
+                 (float)(gfx.bp[0x50] & 0xFF) / 255.0f, (float)(gfx.bp[0x4F] >> 8 & 0xFF) / 255.0f);
+    glClearDepth((double)(gfx.bp[0x51] & 0xFFFFFF) / 16777215.0);
+    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    gfx.state_changed = 1; /* the masks and the scissor box are the next draw's to set again */
+}
+
+/* The card's frame buffer into gfx.color (and gfx.depth), for what reads pixels: copies to
+ * textures, dumps, peeks. */
+#ifdef SOAL_NATIVE_GL
+static void resolve(int left, int top, int width, int height, GLbitfield mask)
+{
+    if (!resolve_buffer) return;
+    GLboolean scissor = glIsEnabled(GL_SCISSOR_TEST);
+    glDisable(GL_SCISSOR_TEST);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, frame_buffer);
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, resolve_buffer);
+    glBlitFramebuffer(left, top, left + width, top + height, left, top, left + width, top + height,
+                      mask, GL_NEAREST);
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, frame_buffer);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, resolve_buffer);
+    if (scissor) glEnable(GL_SCISSOR_TEST);
+}
+#endif
+
+void gfx_gl_read(int left, int top, int width, int height, int depth)
+{
+    static uint32_t rows[EFB_WIDTH * EFB_HEIGHT];
+    double start = port_sys_seconds();
+    int y;
+
+    if (left < 0) left = 0;
+    if (top < 0) top = 0;
+    if (left + width > EFB_WIDTH) width = EFB_WIDTH - left;
+    if (top + height > EFB_HEIGHT) height = EFB_HEIGHT - top;
+    if (width <= 0 || height <= 0) return;
+    gfx_gl_flush();
+#ifdef SOAL_NATIVE_GL
+    resolve(left, top, width, height, GL_COLOR_BUFFER_BIT | (depth ? GL_DEPTH_BUFFER_BIT : 0));
+#endif
+    glPixelStorei(GL_PACK_ALIGNMENT, 1);
+    glReadPixels(left, top, width, height, GL_RGBA, GL_UNSIGNED_BYTE, rows);
+    for (y = 0; y < height; y++) {
+        memcpy(&gfx.color[(top + y) * EFB_WIDTH + left], &rows[y * width], (size_t)width * 4);
+    }
+    if (depth) {
+        int x;
+        glReadPixels(left, top, width, height, GL_DEPTH_COMPONENT, GL_UNSIGNED_INT, rows);
+        for (y = 0; y < height; y++) {
+            for (x = 0; x < width; x++) gfx.depth[(top + y) * EFB_WIDTH + left + x] = rows[y * width + x] >> 8;
+        }
+    }
+    spent[IN_READ] += port_sys_seconds() - start, times[IN_READ]++;
+}
+
+/* A finished frame to the window, turned the right way up and scaled to its size. */
+void gfx_gl_present(int left, int top, int width, int height)
+{
+    static unsigned frames;
+    int window_width, window_height;
     double start;
 
-    if (!batch_count) return;
+    gfx_gl_flush();
     start = port_sys_seconds();
-    glBindBuffer(GL_ARRAY_BUFFER, vertex_buffer);
-    glBufferData(GL_ARRAY_BUFFER, (ptrdiff_t)((size_t)batch_count * sizeof batch[0]), batch, GL_STREAM_DRAW);
-    for (i = 0; i < 11; i++) glEnableVertexAttribArray((GLuint)i);
-    glVertexAttribPointer(0, 4, GL_FLOAT, GL_FALSE, sizeof batch[0], (void *)offsetof(GfxVertex, x));
-    glVertexAttribPointer(1, 4, GL_FLOAT, GL_FALSE, sizeof batch[0], (void *)offsetof(GfxVertex, color[0]));
-    glVertexAttribPointer(2, 4, GL_FLOAT, GL_FALSE, sizeof batch[0], (void *)offsetof(GfxVertex, color[1]));
-    for (i = 0; i < 8; i++) {
-        glVertexAttribPointer(3 + (GLuint)i, 3, GL_FLOAT, GL_FALSE, sizeof batch[0], (void *)offsetof(GfxVertex, tex[i]));
+    port_live_size(&window_width, &window_height);
+#ifdef SOAL_NATIVE_GL
+    resolve(left, top, width, height, GL_COLOR_BUFFER_BIT);
+#endif
+    glDisable(GL_SCISSOR_TEST);
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0); /* the window; the frame buffer object stays the one read */
+    int w, h;
+    live_content_size(window_width, window_height, &w, &h);
+    int x = (window_width - w) / 2, y = (window_height - h) / 2;
+    if (w != window_width || h != window_height) {
+        glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+        glClearColor(0, 0, 0, 1);
+        glClear(GL_COLOR_BUFFER_BIT);
     }
-    glDrawArrays(GL_TRIANGLES, 0, batch_count);
+    glBlitFramebuffer(left, top + height, left + width, top, x, y, x + w, y + h, GL_COLOR_BUFFER_BIT,
+                      GL_LINEAR);
+    port_live_gl_swap();
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, frame_buffer);
+    gfx.state_changed = 1;
+    spent[IN_PRESENT] += port_sys_seconds() - start, times[IN_PRESENT]++;
+    if (++frames % 300 == 0 && port_trace("time")) {
+        port_log("GL: frame %u, last 300 frames in milliseconds each: state %.2f (%u changes), drawing %.2f (%u batches), "
+                 "reading back %.2f (%u), showing %.2f", port_frame, spent[IN_STATE] / 0.3, times[IN_STATE] / 300,
+                 spent[IN_DRAW] / 0.3, times[IN_DRAW] / 300, spent[IN_READ] / 0.3, times[IN_READ] / 300,
+                 spent[IN_PRESENT] / 0.3);
+        memset(spent, 0, sizeof spent);
+        memset(times, 0, sizeof times);
+    }
+}
+
+#ifdef SOAL_NATIVE_GL
+static int enable_msaa(void)
+{
+    GLint maximum;
+    long requested = port_setting_number("SOAL_MSAA", 4);
+    if (requested < 2) return 0;
+    glGetIntegerv(GL_MAX_SAMPLES, &maximum);
+    if (maximum < 2) return 0;
+    GLsizei samples = (GLsizei)(requested < maximum ? requested : maximum);
+    GLuint target, color, depth;
+    glGenFramebuffers(1, &target);
+    glBindFramebuffer(GL_FRAMEBUFFER, target);
+    glGenRenderbuffers(1, &color);
+    glBindRenderbuffer(GL_RENDERBUFFER, color);
+    glRenderbufferStorageMultisample(GL_RENDERBUFFER, samples, GL_RGBA8, EFB_WIDTH, EFB_HEIGHT);
+    glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER, color);
+    glGenRenderbuffers(1, &depth);
+    glBindRenderbuffer(GL_RENDERBUFFER, depth);
+    glRenderbufferStorageMultisample(GL_RENDERBUFFER, samples, GL_DEPTH_COMPONENT24, EFB_WIDTH, EFB_HEIGHT);
+    glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, depth);
+    if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
+        glDeleteRenderbuffers(1, &color);
+        glDeleteRenderbuffers(1, &depth);
+        glDeleteFramebuffers(1, &target);
+        glBindFramebuffer(GL_FRAMEBUFFER, frame_buffer);
+        return 0;
+    }
+    resolve_buffer = frame_buffer;
+    frame_buffer = target;
+    glEnable(GL_MULTISAMPLE);
+    return samples;
+}
+#endif
+
+int gfx_gl_start(void)
+{
+    if (!port_live_gl_start()) return 0;
+#ifdef _WIN32
+#define X(result, name, arguments) \
+    name = (result (APIENTRY *) arguments)port_live_gl_function(#name); \
+    if (!name) { port_log("GL: the driver has no %s: drawing in software", #name); return 0; }
+    GL_FUNCTIONS
+#undef X
+#endif
+    glGenTextures(1, &frame_color);
+    glBindTexture(GL_TEXTURE_2D, frame_color);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, EFB_WIDTH, EFB_HEIGHT, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glGenRenderbuffers(1, &frame_depth);
+    glBindRenderbuffer(GL_RENDERBUFFER, frame_depth);
+    glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT24, EFB_WIDTH, EFB_HEIGHT);
+    glGenFramebuffers(1, &frame_buffer);
+    glBindFramebuffer(GL_FRAMEBUFFER, frame_buffer);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, frame_color, 0);
+    glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, frame_depth);
+    if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
+        port_log("GL: the driver refuses the frame buffer: drawing in software");
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        return 0;
+    }
+    glGenBuffers(1, &vertex_buffer);
+#ifdef SOAL_NATIVE_GL
+    int samples = enable_msaa();
+    GLuint array;
+    glGenVertexArrays(1, &array);
+    glBindVertexArray(array);
+    glBindBuffer(GL_ARRAY_BUFFER, vertex_buffer);
+    vertex_layout();
+#endif
+    glViewport(0, 0, EFB_WIDTH, EFB_HEIGHT);
+    glDisable(GL_DITHER);
+    glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
+    glClearDepth(1.0);
+    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    port_log("drawing with OpenGL: %s", (const char *)glGetString(GL_RENDERER));
+#ifdef SOAL_NATIVE_GL
+    if (samples) port_log("OpenGL antialiasing: %dx MSAA", samples);
+#endif
+    return 1;
+}
+
+#ifdef SOAL_NATIVE_GL
+void gfx_gl_flush(void) {}
+#endif
+
+#elif defined(__wasi__)
+
+#define GL_IMPORT(name) __attribute__((import_module("soal"), import_name(#name)))
+GL_IMPORT(gl_start) int macos_gl_start(void);
+GL_IMPORT(gl_state) void macos_gl_state(GfxGlState *state);
+GL_IMPORT(gl_draw) void macos_gl_draw(const GfxVertex *vertices, unsigned count);
+GL_IMPORT(gl_clear) void macos_gl_clear(const GfxGlRect *rect, const uint32_t *registers);
+GL_IMPORT(gl_read) void macos_gl_read(const GfxGlRect *rect, uint32_t *color, uint32_t *depth);
+GL_IMPORT(gl_present) void macos_gl_present(const GfxGlRect *rect);
+
+int gfx_gl_start(void) { return macos_gl_start(); }
+
+void gfx_gl_apply(void)
+{
+    GfxGlState input = {0};
+    memcpy(input.state, &gfx_state, sizeof input.state);
+    memcpy(input.tev_register, gfx.tev_register, sizeof input.tev_register);
+    memcpy(input.tev_konst, gfx.tev_konst, sizeof input.tev_konst);
+    memcpy(input.viewport, &gfx.xf_register[0x1A], sizeof input.viewport);
+    for (unsigned i = 0; i < 8; i++) {
+        const GfxBinding *map = &gfx_state.map[i];
+        GfxTexture *tex = map->texture;
+        if (!tex) continue;
+        input.texture[i] = (GfxGlTexture){
+            .pixels = (uint32_t)(uintptr_t)tex->pixels, .width = tex->width, .height = tex->height,
+            .version = tex->version, .name = tex->gl_name, .gpu_version = tex->gl_version,
+            .wrap_s = map->wrap_s, .wrap_t = map->wrap_t, .linear = map->linear,
+        };
+    }
+    macos_gl_state(&input);
+    for (unsigned i = 0; i < 8; i++) {
+        GfxTexture *tex = gfx_state.map[i].texture;
+        if (!tex) continue;
+        tex->gl_name = input.texture[i].name;
+        tex->gl_version = input.texture[i].gpu_version;
+        if (tex->gl_name) tex->drawn = gfx.texture_epoch;
+    }
+}
+
+void gfx_gl_submit(const GfxVertex *vertices, unsigned count) { macos_gl_draw(vertices, count); }
+
+void gfx_gl_clear(int left, int top, int width, int height)
+{
+    gfx_gl_flush();
+    GfxGlRect rect = {left, top, width, height};
+    macos_gl_clear(&rect, gfx.bp);
+    gfx.state_changed = 1;
+}
+
+void gfx_gl_read(int left, int top, int width, int height, int depth)
+{
+    gfx_gl_flush();
+    GfxGlRect rect = {left, top, width, height};
+    macos_gl_read(&rect, gfx.color, depth ? gfx.depth : NULL);
+}
+
+void gfx_gl_present(int left, int top, int width, int height)
+{
+    gfx_gl_flush();
+    GfxGlRect rect = {left, top, width, height};
+    macos_gl_present(&rect);
+    gfx.state_changed = 1;
+}
+
+#endif
+
+#if defined(_WIN32) || defined(__wasi__)
+#ifndef BATCH_LIMIT
+#define BATCH_LIMIT 30000 /* vertices */
+#endif
+static GfxVertex batch[BATCH_LIMIT];
+static int batch_count;
+
+void gfx_gl_flush(void)
+{
+    if (!batch_count) return;
+    gfx_gl_submit(batch, (unsigned)batch_count);
     gfx.triangles += (uint32_t)batch_count / 3;
     batch_count = 0;
-    spent[IN_DRAW] += port_sys_seconds() - start, times[IN_DRAW]++;
 }
 
 /* -- primitives ------------------------------------------------------------------------------------- */
@@ -499,7 +792,10 @@ static void need_state(void)
 {
     if (gfx.state_changed || gfx_state.epoch != gfx.texture_epoch || batch_count + 12 > BATCH_LIMIT) {
         gfx_gl_flush();
-        if (gfx.state_changed || gfx_state.epoch != gfx.texture_epoch) apply_state();
+        if (gfx.state_changed || gfx_state.epoch != gfx.texture_epoch) {
+            gfx_prepare_state();
+            gfx_gl_apply();
+        }
     }
 }
 
@@ -552,119 +848,7 @@ void gfx_gl_point(const GfxVertex *a)
     quad(a, a, size, 0.0f, 0.0f, size);
 }
 
-/* -- the frame buffer ------------------------------------------------------------------------------- */
-
-/* GXSetCopyClear's colour and depth into a rectangle, under the colour, alpha and depth write
- * controls (gfx_fifo.c does the same for the software frame buffer). */
-void gfx_gl_clear(int left, int top, int width, int height)
-{
-    int colour = (gfx.bp[0x41] >> 3 & 1) != 0, alpha = (gfx.bp[0x41] >> 4 & 1) && (gfx.bp[0x43] & 7) == 1;
-
-    gfx_gl_flush();
-    glEnable(GL_SCISSOR_TEST);
-    glScissor(left, top, width, height);
-    glColorMask(colour, colour, colour, alpha);
-    glDepthMask(gfx.bp[0x40] >> 4 & 1 ? GL_TRUE : GL_FALSE);
-    glClearColor((float)(gfx.bp[0x4F] & 0xFF) / 255.0f, (float)(gfx.bp[0x50] >> 8 & 0xFF) / 255.0f,
-                 (float)(gfx.bp[0x50] & 0xFF) / 255.0f, (float)(gfx.bp[0x4F] >> 8 & 0xFF) / 255.0f);
-    glClearDepth((double)(gfx.bp[0x51] & 0xFFFFFF) / 16777215.0);
-    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
-    gfx.state_changed = 1; /* the masks and the scissor box are the next draw's to set again */
-}
-
-/* The card's frame buffer into gfx.color (and gfx.depth), for what reads pixels: copies to
- * textures, dumps, peeks. */
-void gfx_gl_read(int left, int top, int width, int height, int depth)
-{
-    static uint32_t rows[EFB_WIDTH * EFB_HEIGHT];
-    double start = port_sys_seconds();
-    int y;
-
-    if (left < 0) left = 0;
-    if (top < 0) top = 0;
-    if (left + width > EFB_WIDTH) width = EFB_WIDTH - left;
-    if (top + height > EFB_HEIGHT) height = EFB_HEIGHT - top;
-    if (width <= 0 || height <= 0) return;
-    gfx_gl_flush();
-    glPixelStorei(GL_PACK_ALIGNMENT, 1);
-    glReadPixels(left, top, width, height, GL_RGBA, GL_UNSIGNED_BYTE, rows);
-    for (y = 0; y < height; y++) {
-        memcpy(&gfx.color[(top + y) * EFB_WIDTH + left], &rows[y * width], (size_t)width * 4);
-    }
-    if (depth) {
-        int x;
-        glReadPixels(left, top, width, height, GL_DEPTH_COMPONENT, GL_UNSIGNED_INT, rows);
-        for (y = 0; y < height; y++) {
-            for (x = 0; x < width; x++) gfx.depth[(top + y) * EFB_WIDTH + left + x] = rows[y * width + x] >> 8;
-        }
-    }
-    spent[IN_READ] += port_sys_seconds() - start, times[IN_READ]++;
-}
-
-/* A finished frame to the window, turned the right way up and scaled to its size. */
-void gfx_gl_present(int left, int top, int width, int height)
-{
-    static unsigned frames;
-    int window_width, window_height;
-    double start;
-
-    gfx_gl_flush();
-    start = port_sys_seconds();
-    port_live_size(&window_width, &window_height);
-    glDisable(GL_SCISSOR_TEST);
-    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0); /* the window; the frame buffer object stays the one read */
-    glBlitFramebuffer(left, top + height, left + width, top, 0, 0, window_width, window_height, GL_COLOR_BUFFER_BIT,
-                      GL_LINEAR);
-    port_live_gl_swap();
-    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, frame_buffer);
-    gfx.state_changed = 1;
-    spent[IN_PRESENT] += port_sys_seconds() - start, times[IN_PRESENT]++;
-    if (++frames % 300 == 0 && port_trace("time")) {
-        port_log("GL: frame %u, last 300 frames in milliseconds each: state %.2f (%u changes), drawing %.2f (%u batches), "
-                 "reading back %.2f (%u), showing %.2f", port_frame, spent[IN_STATE] / 0.3, times[IN_STATE] / 300,
-                 spent[IN_DRAW] / 0.3, times[IN_DRAW] / 300, spent[IN_READ] / 0.3, times[IN_READ] / 300,
-                 spent[IN_PRESENT] / 0.3);
-        memset(spent, 0, sizeof spent);
-        memset(times, 0, sizeof times);
-    }
-}
-
-int gfx_gl_start(void)
-{
-    if (!port_live_gl_start()) return 0;
-#define X(result, name, arguments) \
-    name = (result (APIENTRY *) arguments)port_live_gl_function(#name); \
-    if (!name) { port_log("GL: the driver has no %s: drawing in software", #name); return 0; }
-    GL_FUNCTIONS
-#undef X
-    glGenTextures(1, &frame_color);
-    glBindTexture(GL_TEXTURE_2D, frame_color);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, EFB_WIDTH, EFB_HEIGHT, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-    glGenRenderbuffers(1, &frame_depth);
-    glBindRenderbuffer(GL_RENDERBUFFER, frame_depth);
-    glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT24, EFB_WIDTH, EFB_HEIGHT);
-    glGenFramebuffers(1, &frame_buffer);
-    glBindFramebuffer(GL_FRAMEBUFFER, frame_buffer);
-    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, frame_color, 0);
-    glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, frame_depth);
-    if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
-        port_log("GL: the driver refuses the frame buffer: drawing in software");
-        glBindFramebuffer(GL_FRAMEBUFFER, 0);
-        return 0;
-    }
-    glGenBuffers(1, &vertex_buffer);
-    glViewport(0, 0, EFB_WIDTH, EFB_HEIGHT);
-    glDisable(GL_DITHER);
-    glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
-    glClearDepth(1.0);
-    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
-    port_log("drawing with OpenGL: %s", (const char *)glGetString(GL_RENDERER));
-    return 1;
-}
-
-#else /* no live port on this system yet */
+#elif !defined(SOAL_NATIVE_GL) /* headless renderer */
 
 int gfx_gl_start(void) { return 0; }
 void gfx_gl_triangle(const GfxVertex *a, const GfxVertex *b, const GfxVertex *c) { (void)a; (void)b; (void)c; }

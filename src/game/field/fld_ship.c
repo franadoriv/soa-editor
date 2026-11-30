@@ -1,6 +1,7 @@
 #include "game/field/fld_ship.h"
 #include "game/memory.h"
 #include "game/system/game_state.h"
+#include "game/script/scpt_names.h"
 
 typedef struct fldShipSelectionView { u8 unk0[6]; s8 shipIndex; u8 unk7[0x119]; } fldShipSelectionView;
 typedef struct fldShipAreaView { u32 unk0; s32 mapNumber; u8 mapPart; } fldShipAreaView;
@@ -172,7 +173,7 @@ void fldShipEnterBridge(void)
     lbl_8030CEA0.savedFlightPosition.z = lbl_80347450->position.z;
     lbl_8030CEA0.savedFlightHeadingDegrees = 0.005493164f * (lbl_80347450->angles.y & 0xFFFF);
     mapPrepareWarpByName(stats->bridgeWarps[bridgeVariant]);
-    scptSetSystemVar15(30000);
+    scptSetSystemVar15(SCPT_ARRIVAL_FROM_FLIGHT);
     sonarSetUiMode(3);
 }
 

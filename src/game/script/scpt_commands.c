@@ -1,6 +1,7 @@
 #include "game/script/scpt_commands.h"
 #include "game/memory.h"
 #include "game/controller.h"
+#include "game/script/scpt_names.h"
 
 extern f32 scptAnarize(scptHandlerWord **);
 extern UnkTask *mldLookupTaskById(u32);
@@ -2574,7 +2575,7 @@ s32 scptCmdMapChangeReset(u16 flags,scptHandlerRecord *record)
     const char *name;
     if (flags&1) {
         cursor=record->cursor+1; name=scriptRelative(&cursor); mapRequestWarpSavingPlayerPose(name); record->cursor=cursor;
-        scptSetSystemVar15(0x9C40); lbl_80347474=1;
+        scptSetSystemVar15(SCPT_ARRIVAL_FROM_SHIP_BATTLE); lbl_80347474=1;
     }
     return (flags&8)!=0;
 }
@@ -2800,8 +2801,26 @@ static s32 integerCommand(u16 flags,scptHandlerRecord *record,u32 subtype,const 
     scptHandlerWord *cursor;
     scptActorRequestWork *work;
     if (flags&1) {
-        cursor=record->cursor+1; work=allocateCommand(record,allocation); work->id=(u16)scriptInteger(&cursor);
-        work->args[0].integer=scriptInteger(&cursor); record->cursor=cursor; dispatchCommand(record,work,subtype);
+        u16 actorId;
+        s32 argument;
+
+        cursor=record->cursor+1;
+        actorId=(u16)scriptInteger(&cursor);
+        argument=scriptInteger(&cursor);
+        record->cursor=cursor;
+        /* A deferred Face can arrive after Ret releases the actor. With nobody to apply the
+         * texture change, posting the request would block the script indefinitely. */
+        if (subtype==3 && actorId!=0 && actorId!=0xffff) {
+            s16 slot=scptFindEnteredActorSlot(actorId);
+            if (slot>=0 && !lbl_8030CEA0.actors[slot].present) {
+                scptActorWork *actor=taskGetWorkById(actorId);
+                if (actor==0 || !scptTskHasControlledActor(actor)) return 0;
+            }
+        }
+        work=allocateCommand(record,allocation);
+        work->id=actorId;
+        work->args[0].integer=argument;
+        dispatchCommand(record,work,subtype);
     }
     return commandPoll(flags&~8,record,retry);
 }

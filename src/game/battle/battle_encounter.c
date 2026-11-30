@@ -2,6 +2,7 @@
 #include "game/system/fio.h"
 #include "game/memory.h"
 #include "game/system/mem_string.h"
+#include "game/script/scpt_names.h"
 
 extern battleEncounterTextPoolView lbl_802B1300;
 extern battleEncounterRequestView lbl_803097F0;
@@ -120,7 +121,7 @@ s32 battleUpdateFieldEncounter(void)
     encounterBlocked = 1;
     scriptedControlBlocked = encounterBlocked;
     playerControlBlocked = encounterBlocked;
-    if (lbl_80347444 != 1 && !(lbl_80310B3C.flags84 & 0x80000000)) {
+    if (lbl_80347444 != 1 && !(lbl_80310B3C.flags84 & SCPT_FLAG_MASK(SCPT_FLAG_EVENT_LOCK))) {
         playerControlBlocked = 0;
     }
     if (playerControlBlocked == 0 && lbl_80347440 != -1) {

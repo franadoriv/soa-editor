@@ -1,4 +1,5 @@
 #include "game/menu/title.h"
+#include "game/script/scpt_names.h"
 
 #pragma dont_inline on
 
@@ -165,7 +166,7 @@ void titleUpdateNewGameCardCheck(void)
 void titleInitNewGame(void)
 {
     scptClearSavedVariables(); partyInitNewGameState(); memZeroFill(lbl_8030A794,0xCC0);
-    scptSetSystemVar15(0); lbl_803475D4=1; lbl_80310B3C.unk88|=0x20;
+    scptSetSystemVar15(SCPT_ARRIVAL_NEW_GAME); lbl_803475D4=1; lbl_80310B3C.unk88|=0x20;
     cardCheckDialogInit(); MODE=15;
 }
 
