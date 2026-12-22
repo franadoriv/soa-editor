@@ -187,3 +187,13 @@ with the game and full scene replacement remain open.
 - [tools/soa-editor](tools/soa-editor/README.md): the editor: scenes, scripts, dialogues and models, Play in
   the PC port, and export.
 - [tools/lua](tools/lua): Lua bytecode cookers, PC VM tests and standalone GameCube VM probes.
+
+## License
+
+This project's own work is under the [MIT license](LICENSE): use it, change it, share it and sell it, as long
+as the copyright and license notice stays with it. Code borrowed from other projects keeps its own license:
+[extern/README.md](extern/README.md) lists it for the libraries, and `tools/ninja_syntax.py` is under the
+Apache License 2.0.
+
+The license covers this project's contributions only. *Skies of Arcadia Legends*, its code and its content belong
+to their owners, and nothing here grants rights to them.
